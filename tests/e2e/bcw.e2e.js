@@ -276,9 +276,12 @@ test('rating card shows theme-specific example text, not only function name', as
   await gotoStep(page, 2);
   for (const c of ALLC) for (const n of [1, 2]) await page.getByTestId('q-' + c + '_' + n).getByRole('button', { name: '全くそう思わない' }).click();
   await gotoStep(page, 4);
-  assert.strictEqual(await page.getByTestId('example-education').innerText(), '知識や理解を深める（なぜ必要か、いつ行うかを伝える）');
+  // 例文がないので例文ブロックは出さない（説明文 plain- と同じ文が二重に出ないこと）
+  assert.strictEqual(await page.getByTestId('example-education').count(), 0);
+  assert.strictEqual(await page.getByTestId('plain-education').innerText(), '知識や理解を深める（なぜ必要か、いつ行うかを伝える）');
   const card = await page.getByTestId('card-education').innerText();
   assert.ok(!card.includes('出典') && !card.includes('直接検証した研究'));
+  assert.strictEqual(card.split('知識や理解を深める（なぜ必要か').length - 1, 1);
 });
 
 test('changing APEASE reorders list and tier labels 最優先/次に取り組む/検討', async (page) => {
@@ -715,7 +718,7 @@ test('library import of existing id asks confirm; cancel keeps existing, accept 
   page.once('dialog', (d) => { msg = d.message(); d.dismiss(); });
   await page.locator('input[type=file]').setInputFiles(jf('b.json', second));
   await page.waitForTimeout(300);
-  assert.strictEqual(msg, '同じ診断がすでにあります。上書きしますか？');
+  assert.ok(msg.startsWith('同じ診断がすでにあります。上書きしますか？'));
   let lib = await stored();
   assert.strictEqual(lib.length, 1);
   assert.strictEqual(lib[0].dept, 'ICU');
@@ -774,6 +777,138 @@ for (const f of ['index.html', 'cfir2.html']) {
     assert.deepStrictEqual(errors, []);
   });
 }
+
+// ---- final review fixes ----
+const DIRTY = '未保存の変更があります。ファイルに保存してください';
+const libStored = async (page) => JSON.parse(await page.evaluate(() => localStorage.getItem('n4i_bcw_library_v1')));
+
+test('I-1: import with object in dept/theme/notes does not white-screen and survives reload', async (page) => {
+  const { errors } = await openApp(page);
+  const bad = mkAssess({ id: 'bad1', dept: '外来' });
+  bad.dept = { a: 1 }; bad.theme = ['x']; bad.date = { d: 1 }; bad.author = { n: 1 };
+  bad.target = { who: { x: 1 }, whenWhere: 3, what: null };
+  bad.notes = { cap_phys: { t: 1 } }; bad.answers.cap_phys_1 = '5'; bad.apease = { education: { P: '2' } };
+  bad.plan = [{ fn: 'education', action: { a: 1 }, owner: 1 }, 'junk'];
+  await page.locator('input[type=file]').setInputFiles(jf('bad.json', bad));
+  await page.getByRole('button', { name: '開く' }).waitFor();
+  assert.ok(await page.getByText('（部署未入力）').isVisible());
+  const s = (await libStored(page))[0];
+  assert.strictEqual(s.dept, ''); assert.strictEqual(s.theme, ''); assert.strictEqual(s.target.whenWhere, '3');
+  await page.reload();
+  await page.getByRole('button', { name: '開く' }).waitFor();
+  assert.ok((await page.locator('#root').evaluate((e) => e.children.length)) > 0);
+  await page.getByRole('button', { name: '開く' }).click();
+  for (const n of [2, 3, 4, 5]) await gotoStep(page, n);
+  await page.getByTestId('step-panel-5').waitFor();
+  assert.deepStrictEqual(errors, []);
+});
+
+test('I-1: bad entries already in localStorage are normalised on startup; corrupt JSON is backed up', async (page) => {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('seeded')) return;
+    sessionStorage.setItem('seeded', '1');
+    localStorage.setItem('n4i_bcw_library_v1', JSON.stringify([
+      { schema: 'n4i-bcw/1', id: 'x1', dept: { a: 1 }, theme: 5, notes: { cap_phys: [1] }, plan: [null] },
+      { schema: 'n4i-bcw/1' }, null, 'str',
+    ]));
+  });
+  const { errors } = await openApp(page);
+  await page.getByRole('button', { name: '開く' }).waitFor();
+  assert.strictEqual(await page.getByRole('button', { name: '開く' }).count(), 1);
+  assert.ok(await page.getByText('（部署未入力）').isVisible());
+  await page.getByRole('button', { name: '開く' }).click();
+  await gotoStep(page, 3);
+  assert.deepStrictEqual(errors, []);
+  // corrupt JSON: app starts empty and keeps a copy of the raw value
+  await page.evaluate(() => localStorage.setItem('n4i_bcw_library_v1', '{not json'));
+  await page.reload();
+  await page.getByText('まだ診断がありません').waitFor();
+  assert.strictEqual(await page.evaluate(() => localStorage.getItem('n4i_bcw_library_v1_corrupt')), '{not json');
+});
+
+test('I-2: exporting one assessment keeps banner while another has unsaved changes; export all clears', async (page) => {
+  await openApp(page);
+  await createHandHygiene(page);                       // A (dirty)
+  await page.getByRole('button', { name: '一覧へ' }).click();
+  await page.getByRole('button', { name: '新規作成' }).click();
+  await page.getByLabel('部署名').fill('外来');          // B (dirty)
+  assert.ok(await page.getByText(DIRTY).isVisible());
+  await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'ファイルに保存', exact: true }).click()]);
+  // B saved, A still unsaved -> banner stays, with a note
+  assert.ok(await page.getByText(DIRTY).isVisible());
+  assert.ok(await page.getByTestId('dirty-others').isVisible());
+  // open A and save it -> no unsaved left
+  await page.getByRole('button', { name: '一覧へ' }).click();
+  await page.locator('div.p-5.flex-col', { hasText: 'ICU/HCU' }).getByRole('button', { name: '開く' }).click();
+  await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'ファイルに保存', exact: true }).click()]);
+  assert.strictEqual(await page.getByText(DIRTY).count(), 0);
+  // edit both again, then 全件をファイルに保存 clears all
+  await page.getByLabel('記入者（任意）').fill('x');
+  await page.getByRole('button', { name: '一覧へ' }).click();
+  await page.locator('div.p-5.flex-col', { hasText: '外来' }).getByRole('button', { name: '開く' }).click();
+  await page.getByLabel('記入者（任意）').fill('y');
+  await page.getByRole('button', { name: '一覧へ' }).click();
+  assert.ok(await page.getByText(DIRTY).isVisible());
+  await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: '全件をファイルに保存' }).click()]);
+  assert.strictEqual(await page.getByText(DIRTY).count(), 0);
+  // deleting an item is an unsaved change until 全件 is exported
+  page.once('dialog', (d) => d.accept());
+  await page.getByRole('button', { name: '削除' }).first().click();
+  assert.ok(await page.getByText(DIRTY).isVisible());
+  await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: '全件をファイルに保存' }).click()]);
+  assert.strictEqual(await page.getByText(DIRTY).count(), 0);
+});
+
+test('I-3: overwrite confirm names the assessment and warns when the file copy is older', async (page) => {
+  await openApp(page);
+  const local = mkAssess({ id: 'ow3', dept: '5階東病棟', date: '2026-11-20', updatedAt: '2026-12-03T00:00:00.000Z' });
+  await page.locator('input[type=file]').setInputFiles(jf('a.json', local));
+  await page.getByRole('button', { name: '開く' }).waitFor();
+  const older = mkAssess({ id: 'ow3', dept: '古い版', updatedAt: '2026-12-01T00:00:00.000Z' });
+  let msg = '';
+  page.once('dialog', (d) => { msg = d.message(); d.dismiss(); });
+  await page.locator('input[type=file]').setInputFiles(jf('old.json', older));
+  await page.waitForTimeout(300);
+  assert.ok(msg.includes('部署：5階東病棟'), msg);
+  assert.ok(msg.includes('項目：' + HH), msg);
+  assert.ok(msg.includes('評価日：2026-11-20'), msg);
+  assert.ok(msg.includes('この端末の内容：') && msg.includes('ファイルの内容：'), msg);
+  assert.ok(msg.includes('※ファイルの方が古い内容です'), msg);
+  assert.strictEqual((await libStored(page))[0].dept, '5階東病棟');
+  const newer = mkAssess({ id: 'ow3', dept: '新しい版', updatedAt: '2026-12-04T00:00:00.000Z' });
+  page.once('dialog', (d) => { msg = d.message(); d.accept(); });
+  await page.locator('input[type=file]').setInputFiles(jf('new.json', newer));
+  await page.getByText('新しい版').first().waitFor();
+  assert.ok(!msg.includes('ファイルの方が古い'), msg);
+  assert.strictEqual((await libStored(page))[0].dept, '新しい版');
+});
+
+test('I-0: import a file whose name is a real Japanese export filename (buffer)', async (page) => {
+  await openApp(page);
+  await page.locator('input[type=file]').setInputFiles(jf('BCW_外来_手指衛生（5つのタイ_2026-12-05.json', mkAssess({ id: 'jp', dept: '外来' })));
+  await page.getByRole('button', { name: '開く' }).waitFor();
+  assert.ok(await page.getByText('外来').first().isVisible());
+});
+
+test('choosing a preset theme after typing target asks before replacing it', async (page) => {
+  await openApp(page);
+  await page.getByRole('button', { name: '新規作成' }).click();
+  await page.getByLabel('何を').fill('独自の行動');
+  let msg = '';
+  page.once('dialog', (d) => { msg = d.message(); d.dismiss(); });
+  await page.getByLabel('対象項目').selectOption({ label: HH });
+  assert.ok(msg.includes('置き換えますか'), msg);
+  assert.strictEqual(await page.getByLabel('何を').inputValue(), '独自の行動');
+  assert.strictEqual((await libStored(page))[0].theme, HH);
+  page.once('dialog', (d) => d.accept());
+  await page.getByLabel('対象項目').selectOption({ label: 'PPEの適切な着脱・廃棄' });
+  assert.strictEqual(await page.getByLabel('何を').inputValue(), '個人防護具（PPE）の正しい着脱と廃棄');
+});
+
+test('bcw header links to cfir2.html', async (page) => {
+  await openApp(page);
+  assert.strictEqual(await page.locator('a[href="./cfir2.html"]').count(), 1);
+});
 
 (async () => {
   const browser = await chromium.launch();

@@ -114,3 +114,44 @@ test('parseImport normalises null/non-object containers', () => {
   assert.deepStrictEqual(a.plan, []);
   assert.doesNotThrow(() => L.componentScores(a.answers));
 });
+
+// ---- final review I-1: scalar field types are coerced ----
+const BAD = {
+  schema: 'n4i-bcw/1', id: 7, dept: { a: 1 }, theme: ['x'], date: { d: 1 }, author: null, reassessDate: 5, updatedAt: {},
+  target: { who: { x: 1 }, whenWhere: 3, what: 'w' },
+  answers: { cap_phys_1: 5, cap_phys_2: '4', cap_psy_1: null, cap_psy_2: { v: 1 }, opp_phys_1: 9, bogus_q: 3 },
+  notes: { cap_phys: { t: 1 }, cap_psy: 'ok', opp_phys: 12, bogus: 'x' },
+  apease: { education: { P: 2, A: '1', Ac: 5, S: 0 }, bogusfn: { P: 1 }, training: 'x' },
+  plan: [{ fn: 'education', action: { a: 1 }, owner: 3, due: null, metric: 'm', extra: 1 }, 'row', null],
+  themeMode: {}, evil: 'x'
+};
+test('parseImport coerces non-string scalar fields (object in dept etc.)', () => {
+  const r = L.parseImport(JSON.stringify(BAD));
+  assert.ok(r.ok);
+  const a = r.items[0];
+  assert.strictEqual(a.id, '7');
+  assert.strictEqual(a.dept, ''); assert.strictEqual(a.theme, ''); assert.strictEqual(a.author, '');
+  assert.strictEqual(typeof a.date, 'string'); assert.strictEqual(a.reassessDate, '5'); assert.strictEqual(typeof a.updatedAt, 'string');
+  assert.deepStrictEqual(a.target, { who: '', whenWhere: '3', what: 'w' });
+  assert.deepStrictEqual(a.answers, { cap_phys_1: 5, cap_psy_1: null });
+  assert.deepStrictEqual(a.notes, { cap_psy: 'ok', opp_phys: '12' });
+  assert.deepStrictEqual(a.apease, { education: { P: 2, S: 0 } });
+  assert.deepStrictEqual(a.plan, [{ fn: 'education', action: '', owner: '3', due: '', metric: 'm' }]);
+  assert.strictEqual(a.themeMode, undefined); assert.strictEqual(a.evil, undefined);
+  assert.doesNotThrow(() => L.toCSV([a]));
+});
+test('parseImport rejects missing or object id', () => {
+  assert.strictEqual(L.parseImport(JSON.stringify({ schema: 'n4i-bcw/1', id: {}, dept: 'd', theme: 't' })).ok, false);
+  assert.strictEqual(L.parseImport(JSON.stringify({ schema: 'n4i-bcw/1', id: '', dept: 'd', theme: 't' })).ok, false);
+});
+test('newAssessment is idempotent on a well-formed assessment', () => {
+  const a = L.newAssessment({ dept: 'ICU', theme: 'T', themeMode: 'preset', answers: { cap_phys_1: 3, cap_phys_2: null }, notes: { cap_phys: 'n' }, apease: { education: { P: 1 } }, plan: [{ fn: 'education', action: 'a', owner: '', due: '', metric: '' }] });
+  assert.deepStrictEqual(L.newAssessment(JSON.parse(JSON.stringify(a))), a);
+});
+test('normalizeLibrary drops junk, dedupes ids and coerces fields', () => {
+  assert.deepStrictEqual(L.normalizeLibrary({}), []);
+  const lib = L.normalizeLibrary([BAD, null, 'x', { schema: 'other', id: 'q' }, { schema: 'n4i-bcw/1' }, Object.assign({}, BAD, { dept: '2nd' })]);
+  assert.strictEqual(lib.length, 1);
+  assert.strictEqual(lib[0].dept, '');
+  assert.strictEqual(lib[0].id, '7');
+});

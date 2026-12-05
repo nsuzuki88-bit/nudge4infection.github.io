@@ -52,13 +52,19 @@
         const STORAGE_BLOCKED_TEXT = 'この端末では自動保存できません。ファイルに保存してください';
 
         /* ============ Storage（例外は内部で捕捉） ============ */
+        const CORRUPT_KEY = STORAGE_KEY + '_corrupt';
         const storageLoad = () => {
+            let raw = null;
             try {
-                const raw = localStorage.getItem(STORAGE_KEY);
+                raw = localStorage.getItem(STORAGE_KEY);
                 if (!raw) return [];
-                const data = JSON.parse(raw);
-                return Array.isArray(data) ? data.filter(x => x && x.schema === 'n4i-bcw/1' && x.id) : [];
-            } catch (e) { return []; }
+                // 型の合わない要素も BCW.normalizeLibrary で整え、再読み込みで画面が真っ白にならないようにする
+                return BCW.normalizeLibrary(JSON.parse(raw));
+            } catch (e) {
+                // 壊れた生データは上書きされる前に退避しておく（手作業で復旧できるように）
+                try { if (raw) localStorage.setItem(CORRUPT_KEY, raw); } catch (e2) { /* 退避できなくても起動は続ける */ }
+                return [];
+            }
         };
         const storageSave = (lib) => {
             try { localStorage.setItem(STORAGE_KEY, JSON.stringify(lib)); return true; }
@@ -81,11 +87,6 @@
             setTimeout(() => URL.revokeObjectURL(url), 1000);
         };
         const downloadJSON = (data, filename) => downloadText(JSON.stringify(data, null, 2), filename, 'application/json');
-        const todayStr = () => {
-            const d = new Date();
-            const p = n => (n < 10 ? '0' : '') + n;
-            return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
-        };
         const readFileText = (file) => new Promise((resolve) => {
             const reader = new FileReader();
             reader.onload = (ev) => resolve(String(ev.target.result));
@@ -166,6 +167,7 @@
 
         /* ============ Step1: 設定 ============ */
         const FREE = '__free__';
+        const TARGET_REPLACE_CONFIRM = '入力済みの「誰が・いつどこで・何を」を、選んだ項目の例文で置き換えますか？（キャンセルすると項目名だけを変更し、入力内容は残します）';
         const SetupStep = ({ a, update }) => {
             const matched = THEMES.find(t => t.name === a.theme);
             const mode = a.themeMode || (matched ? 'preset' : (a.theme ? 'free' : ''));
@@ -175,6 +177,9 @@
                 if (v === FREE) { update({ themeMode: 'free', theme: '', target: { who: '', whenWhere: '', what: '' } }); return; }
                 if (v === '') { update({ themeMode: 'preset', theme: '' }); return; }
                 const t = THEMES.find(x => x.id === v);
+                const cur = a.target || {};
+                const typed = ['who', 'whenWhere', 'what'].some(k => cur[k] && cur[k] !== t.target[k]);
+                if (typed && !window.confirm(TARGET_REPLACE_CONFIRM)) { update({ themeMode: 'preset', theme: t.name }); return; }
                 update({ themeMode: 'preset', theme: t.name, target: { who: t.target.who, whenWhere: t.target.whenWhere, what: t.target.what } });
             };
             const setTarget = (k, v) => update({ target: { ...a.target, [k]: v } });
@@ -479,7 +484,6 @@
                             <ol data-testid="rating-list" className="space-y-4 mb-8">
                                 {fixed.map(fn => {
                                     const f = FUNCTIONS[fn];
-                                    const ex = exampleOf(fn);
                                     const mine = apease[fn] || {};
                                     return (
                                         <li key={fn} data-testid={'rate-card-' + fn} className="border border-slate-200 rounded-xl p-4 bg-white">
@@ -519,10 +523,12 @@
                                             <p data-testid={'plain-' + r.fn} className="text-sm text-slate-700 mb-1">{f.plain}</p>
                                             <p data-testid={'bcts-' + r.fn} className="text-xs text-slate-500 mb-1">代表的な技法：{f.bcts.join('、')}</p>
                                             <p data-testid={'rationale-' + r.fn} className="text-sm text-slate-600 mb-2">{r.sources.map(compName).join('・')}の伸びしろに対応</p>
-                                            <div className="text-sm text-slate-800 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 mb-2">
-                                                <p data-testid={'example-' + r.fn}>{exampleText(r.fn)}</p>
-                                                {ex && <RefLine refs={ex.refs} />}
-                                            </div>
+                                            {ex && (
+                                                <div className="text-sm text-slate-800 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 mb-2">
+                                                    <p data-testid={'example-' + r.fn}>{ex.text}</p>
+                                                    <RefLine refs={ex.refs} />
+                                                </div>
+                                            )}
                                             {f.caution && <p data-testid={'caution-' + r.fn} role="note" className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">{CAUTION_TEXT}</p>}
                                         </li>
                                     );
@@ -574,7 +580,7 @@
                 <div data-testid="step-panel-5" className="max-w-3xl mx-auto space-y-4">
                     <div className="no-print bg-white p-6 rounded-2xl shadow-sm border border-slate-100 space-y-3">
                         <h2 className="text-2xl font-bold text-slate-800">{STEP_LABELS[4]}</h2>
-                        <p className="text-sm text-slate-600">採用する介入を選び、担当者・期限・評価指標を入力してください。最優先の介入が初期値として入っています。</p>
+                        <p className="text-sm text-slate-600">採用する介入を選び、担当者・期限・評価指標を入力してください。初めて開いたときの最優先の介入が初期値として入っています。</p>
                         <div className="flex flex-wrap gap-2">
                             <button type="button" onClick={() => window.print()} className="px-4 py-2 bg-teal-700 text-white rounded-lg font-bold hover:bg-teal-800">印刷 / PDF保存</button>
                             <button type="button" onClick={onExport} className="px-4 py-2 border border-teal-600 text-teal-700 rounded-lg font-bold hover:bg-teal-50">JSONで書き出し</button>
@@ -735,7 +741,7 @@
                 return top.length ? top.map(r => window.BCW_DATA.FUNCTIONS[r.fn].name).join('、') : '—';
             };
 
-            const exportCsv = () => downloadText(BCW.toCSV(shown), 'BCW_比較_' + todayStr() + '.csv', 'text/csv;charset=utf-8');
+            const exportCsv = () => downloadText(BCW.toCSV(shown), 'BCW_比較_' + BCW.today() + '.csv', 'text/csv;charset=utf-8');
             const clear = () => setCmp({ rows: [], filterDept: ALL, filterTheme: ALL, errors: [], dupCount: 0 });
             const btn = "px-4 py-2 rounded-xl text-sm font-medium border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors";
 
@@ -870,23 +876,44 @@
             );
         };
 
+        /* ============ 取り込み時の上書き確認 ============ */
+        const DELETED_MARK = '__deleted__';
+        const fmtTime = (iso) => {
+            const d = new Date(iso);
+            return iso && !isNaN(d.getTime()) ? d.toLocaleString('ja-JP') : '不明';
+        };
+        const overwriteMessage = (local, incoming) => {
+            const older = String(incoming.updatedAt) < String(local.updatedAt);
+            return '同じ診断がすでにあります。上書きしますか？\n\n'
+                + '部署：' + (local.dept || '（部署未入力）') + '\n'
+                + '項目：' + (local.theme || '（項目未入力）') + '\n'
+                + '評価日：' + (local.date || '（未入力）') + '\n\n'
+                + 'この端末の内容：' + fmtTime(local.updatedAt) + ' 更新\n'
+                + 'ファイルの内容：' + fmtTime(incoming.updatedAt) + ' 更新'
+                + (older ? '\n\n※ファイルの方が古い内容です。上書きすると、この端末での新しい変更が失われます。' : '');
+        };
+
         /* ============ App ============ */
         const App = () => {
             const [view, setView] = useState('library');
             const [step, setStep] = useState(1);
             const [current, setCurrent] = useState(null);
             const [library, setLibrary] = useState(() => storageLoad());
-            const [dirtySinceExport, setDirty] = useState(false);
+            // ファイルに書き出していない変更のある診断の id。削除は DELETED_MARK で表し、全件保存でのみ消える
+            const [dirtyIds, setDirtyIds] = useState([]);
+            const dirtySinceExport = dirtyIds.length > 0;
+            const markDirty = (id) => setDirtyIds(prev => (prev.indexOf(id) >= 0 ? prev : prev.concat([id])));
+            const clearDirty = (id) => setDirtyIds(prev => prev.filter(x => x !== id));
             const [storageOk, setStorageOk] = useState(() => storageProbe());
             const [importError, setImportError] = useState('');
             const [refOpen, setRefOpen] = useState(false);
             const [cmp, setCmp] = useState({ rows: [], filterDept: ALL, filterTheme: ALL, errors: [], dupCount: 0 });
             const libRef = useRef(library);
 
-            const commitLibrary = (next, silent) => {
+            const commitLibrary = (next, dirtyId) => {
                 libRef.current = next;
                 setLibrary(next);
-                if (!silent) setDirty(true);
+                if (dirtyId) markDirty(dirtyId);
                 setStorageOk(storageSave(next));
             };
 
@@ -902,23 +929,23 @@
                 setCurrent(next);
                 const lib = libRef.current;
                 const exists = lib.some(x => x.id === next.id);
-                commitLibrary(exists ? lib.map(x => x.id === next.id ? next : x) : lib.concat([next]), silent);
+                commitLibrary(exists ? lib.map(x => x.id === next.id ? next : x) : lib.concat([next]), silent ? null : next.id);
             };
 
             const remove = (id) => {
                 if (!window.confirm('この診断を削除します。よろしいですか？')) return;
-                commitLibrary(libRef.current.filter(x => x.id !== id));
+                commitLibrary(libRef.current.filter(x => x.id !== id), DELETED_MARK);
+                clearDirty(id);
             };
 
             const exportCurrent = () => {
                 if (view === 'wizard' && current) {
                     downloadJSON(current, BCW.exportFilename(current));
+                    clearDirty(current.id);
                 } else {
-                    const d = new Date();
-                    const p = n => (n < 10 ? '0' : '') + n;
-                    downloadJSON(libRef.current, 'BCW_ライブラリ全件_' + d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + '.json');
+                    downloadJSON(libRef.current, 'BCW_ライブラリ全件_' + BCW.today() + '.json');
+                    setDirtyIds([]);
                 }
-                setDirty(false);
             };
 
             const handleImport = (e) => {
@@ -934,10 +961,10 @@
                     r.items.forEach(item => {
                         const i = lib.findIndex(x => x.id === item.id);
                         if (i >= 0) {
-                            if (window.confirm('同じ診断がすでにあります。上書きしますか？')) lib[i] = item;
+                            if (window.confirm(overwriteMessage(lib[i], item))) { lib[i] = item; clearDirty(item.id); }
                         } else lib.push(item);
                     });
-                    commitLibrary(lib, true);
+                    commitLibrary(lib, null);
                 };
                 reader.onerror = () => setImportError('ファイルを読み込めませんでした');
                 reader.readAsText(file);
@@ -958,6 +985,9 @@
                             <div className="flex items-center gap-2 text-sm flex-wrap">
                                 <a href="./index.html" className="flex items-center gap-1 hover:bg-teal-700 px-3 py-1.5 rounded transition-colors" title="EASTナッジ設計ツールへ">
                                     <IconArrowLeft className="w-4 h-4" /> EASTツール
+                                </a>
+                                <a href="./cfir2.html" className="flex items-center gap-1 hover:bg-teal-700 px-3 py-1.5 rounded transition-colors" title="CFIR2.0 実装評価ツールへ">
+                                    <IconArrowRight className="w-4 h-4" /> CFIR2.0
                                 </a>
                                 <button onClick={() => setRefOpen(true)} className="flex items-center gap-1 hover:bg-teal-700 px-3 py-1.5 rounded transition-colors">
                                     <IconInfo className="w-4 h-4" /> 参考文献
@@ -996,6 +1026,9 @@
                                 )}
                                 {dirtySinceExport && (
                                     <p className="flex items-center gap-2"><IconAlert className="w-4 h-4 shrink-0" /><span>{DIRTY_TEXT}</span></p>
+                                )}
+                                {dirtySinceExport && inWizard && dirtyIds.indexOf(current.id) < 0 && (
+                                    <p data-testid="dirty-others" className="pl-6 text-xs">この診断は保存済みです。ほかの診断（または削除）に未保存の変更があります。一覧の「全件をファイルに保存」で保存してください。</p>
                                 )}
                             </div>
                         </div>

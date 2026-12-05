@@ -114,35 +114,90 @@ var BCW = (function () {
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
   }
 
+  var APEASE_KEYS = ['P', 'A', 'Ac', 'S', 'E'];
+  var PLAN_KEYS = ['fn', 'action', 'owner', 'due', 'metric'];
+  var TARGET_KEYS = ['who', 'whenWhere', 'what'];
+  var isObj = function (v) { return v !== null && typeof v === 'object' && !Array.isArray(v); };
+  var has = function (o, k) { return Object.prototype.hasOwnProperty.call(o, k); };
+  // 文字列はそのまま、有限の数値は文字列化、それ以外（オブジェクト・配列・null 等）は fallback
+  function str(v, fallback) {
+    if (typeof v === 'string') return v;
+    if (isNum(v)) return String(v);
+    return fallback;
+  }
+
+  // 取り込み・localStorage 読み込みの両方で使う。各項目を期待する型にそろえ、
+  // 型の合わないファイルが描画時に例外（画面が真っ白）を起こさないようにする
   function newAssessment(partial) {
+    var p = isObj(partial) ? partial : {};
     var answers = {};
-    QUESTIONS.forEach(function (q) { answers[q.id] = null; });
-    var base = {
+    if (isObj(p.answers)) {
+      QUESTIONS.forEach(function (q) {
+        if (!has(p.answers, q.id)) return; // 未回答はキーなしのまま
+        var v = p.answers[q.id];
+        if (v === 1 || v === 2 || v === 3 || v === 4 || v === 5) answers[q.id] = v;
+        else if (v === null) answers[q.id] = null; // わからない
+      });
+    } else {
+      QUESTIONS.forEach(function (q) { answers[q.id] = null; });
+    }
+    var target = {};
+    var t = isObj(p.target) ? p.target : {};
+    TARGET_KEYS.forEach(function (k) { target[k] = str(t[k], ''); });
+    var notes = {};
+    if (isObj(p.notes)) {
+      COMPONENTS.forEach(function (c) {
+        if (has(p.notes, c.id)) { var s = str(p.notes[c.id], null); if (s !== null) notes[c.id] = s; }
+      });
+    }
+    var apease = {};
+    if (isObj(p.apease)) {
+      FN_IDS.forEach(function (fn) {
+        var r = p.apease[fn];
+        if (!has(p.apease, fn) || !isObj(r)) return;
+        var o = {};
+        APEASE_KEYS.forEach(function (k) { if (r[k] === 0 || r[k] === 1 || r[k] === 2) o[k] = r[k]; });
+        apease[fn] = o;
+      });
+    }
+    var plan = (Array.isArray(p.plan) ? p.plan : []).filter(isObj).map(function (row) {
+      var o = {};
+      PLAN_KEYS.forEach(function (k) { o[k] = str(row[k], ''); });
+      return o;
+    });
+    var out = {
       schema: SCHEMA,
-      id: uuid(),
-      dept: '',
-      theme: '',
-      date: today(),
-      author: '',
-      target: { who: '', whenWhere: '', what: '' },
+      id: str(p.id, '') || uuid(),
+      dept: str(p.dept, ''),
+      theme: str(p.theme, ''),
+      date: str(p.date, today()),
+      author: str(p.author, ''),
+      target: target,
       answers: answers,
-      notes: {},
-      apease: {},
-      plan: [],
-      reassessDate: '',
-      updatedAt: new Date().toISOString()
+      notes: notes,
+      apease: apease,
+      plan: plan,
+      reassessDate: str(p.reassessDate, ''),
+      updatedAt: str(p.updatedAt, new Date().toISOString())
     };
-    var p = partial || {};
-    Object.keys(p).forEach(function (k) {
-      if (k === '__proto__' || k === 'constructor' || k === 'prototype') return;
-      base[k] = p[k];
+    // UI 内部の状態（自由入力モード）。文字列のときだけ保持する
+    if (typeof p.themeMode === 'string') out.themeMode = p.themeMode;
+    return out;
+  }
+
+  // localStorage の中身を正規化。配列でなければ空、id のない要素や他スキーマは捨てる
+  function normalizeLibrary(data) {
+    if (!Array.isArray(data)) return [];
+    var seen = {};
+    var out = [];
+    data.forEach(function (x) {
+      if (!isObj(x) || x.schema !== SCHEMA || !str(x.id, '')) return;
+      var a = newAssessment(x);
+      if (has(seen, a.id)) return;
+      seen[a.id] = true;
+      out.push(a);
     });
-    var isObj = function (v) { return v !== null && typeof v === 'object' && !Array.isArray(v); };
-    ['answers', 'notes', 'target', 'apease'].forEach(function (k) {
-      if (!isObj(base[k])) base[k] = k === 'answers' ? answers : (k === 'target' ? { who: '', whenWhere: '', what: '' } : {});
-    });
-    if (!Array.isArray(base.plan)) base.plan = [];
-    return base;
+    return out;
   }
 
   function parseImport(text) {
@@ -153,8 +208,8 @@ var BCW = (function () {
     var items = [];
     for (var i = 0; i < arr.length; i++) {
       var x = arr[i];
-      if (!x || typeof x !== 'object' || x.schema !== SCHEMA ||
-          x.id === undefined || x.id === null || x.dept === undefined || x.theme === undefined) {
+      if (!isObj(x) || x.schema !== SCHEMA || !str(x.id, '') ||
+          x.dept === undefined || x.theme === undefined) {
         return { ok: false, error: NOT_OURS };
       }
       items.push(newAssessment(x));
@@ -198,8 +253,10 @@ var BCW = (function () {
     apeaseFactor: apeaseFactor,
     prioritize: prioritize,
     newAssessment: newAssessment,
+    normalizeLibrary: normalizeLibrary,
     parseImport: parseImport,
     exportFilename: exportFilename,
+    today: today,
     toCSV: toCSV
   };
 })();
