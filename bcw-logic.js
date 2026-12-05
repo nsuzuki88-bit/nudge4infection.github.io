@@ -90,7 +90,7 @@ var BCW = (function () {
     var ap = apeaseByFn || {};
     var top = topCandidates(needs, 5);
     var rated = top.map(function (fn, i) {
-      var factor = ap[fn] ? apeaseFactor(ap[fn]) : 1;
+      var factor = apeaseFactor(ap[fn] || {});
       return { fn: fn, need: needs[fn], factor: factor, priority: needs[fn] * factor, rated: true, idx: i };
     }).sort(function (a, b) { return (b.priority - a.priority) || (a.idx - b.idx); });
     rated.forEach(function (r, i) { r.tier = i < 2 ? 'top' : (i < 4 ? 'next' : 'consider'); delete r.idx; });
@@ -133,7 +133,10 @@ var BCW = (function () {
       updatedAt: new Date().toISOString()
     };
     var p = partial || {};
-    Object.keys(p).forEach(function (k) { base[k] = p[k]; });
+    Object.keys(p).forEach(function (k) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') return;
+      base[k] = p[k];
+    });
     return base;
   }
 
@@ -141,6 +144,7 @@ var BCW = (function () {
     var data;
     try { data = JSON.parse(text); } catch (e) { return { ok: false, error: 'JSONとして読み込めませんでした' }; }
     var arr = Array.isArray(data) ? data : [data];
+    if (!arr.length) return { ok: false, error: NOT_OURS };
     var items = [];
     for (var i = 0; i < arr.length; i++) {
       var x = arr[i];
@@ -161,6 +165,7 @@ var BCW = (function () {
 
   function csvField(v) {
     var s = v === null || v === undefined ? '' : String(v);
+    if (/^[=+\-@]/.test(s)) s = "'" + s;
     return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }
 

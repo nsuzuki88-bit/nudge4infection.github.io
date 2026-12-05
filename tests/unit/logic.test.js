@@ -77,3 +77,30 @@ test('toCSV has BOM and header, escapes, shows top two', () => {
   assert.strictEqual(lines[0], '部署,項目,評価日,身体的能力,心理的能力,物理的機会,社会的機会,内省的動機,自動的動機,最優先1,最優先2');
   assert.ok(lines[1].startsWith('"ICU,HCU","say ""hi""",2026-12-05,0,0,0,0,0,0,イネーブルメント,'));
 });
+
+test('prioritize: absent apease equals {} (0.6)', () => {
+  const s = ALL(0), n = L.needScores(s);
+  const a = L.prioritize(n, {}, s)[0], b = L.prioritize(n, { [a.fn]: {} }, s)[0];
+  assert.strictEqual(a.factor, 0.6); assert.strictEqual(a.factor, b.factor);
+});
+test('prioritize with fewer than 5 candidates', () => {
+  const s = Object.assign(ALL(100), { cap_phys: 0 }), n = L.needScores(s);
+  const r = L.prioritize(n, {}, s);
+  assert.strictEqual(r.length, 2); assert.ok(r.every((x) => x.rated));
+  assert.deepStrictEqual(r.map((x) => x.tier), ['top', 'top']);
+});
+test('prioritize without scores -> sources []', () => {
+  assert.deepStrictEqual(L.prioritize(L.needScores(ALL(0)), {})[0].sources, []);
+});
+test('parseImport [] rejected', () => {
+  const r = L.parseImport('[]'); assert.strictEqual(r.ok, false); assert.strictEqual(r.error, 'このアプリのファイルではありません');
+});
+test('newAssessment ignores __proto__/constructor keys', () => {
+  const a = L.newAssessment(JSON.parse('{"__proto__":{"x":1},"constructor":"c","dept":"D"}'));
+  assert.strictEqual(a.dept, 'D'); assert.strictEqual(a.x, undefined); assert.strictEqual(typeof a.constructor, 'function');
+});
+test('toCSV neutralises formula cells', () => {
+  const a = L.newAssessment({ dept: '=SUM(A1)', theme: '@x', date: '+1' });
+  const row = L.toCSV([a]).split('\r\n')[1].split(',');
+  assert.deepStrictEqual(row.slice(0, 3), ["'=SUM(A1)", "'@x", "'+1"]);
+});
