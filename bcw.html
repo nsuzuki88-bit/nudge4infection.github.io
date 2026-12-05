@@ -444,6 +444,8 @@
             const list = hasCandidates ? BCW.prioritize(needs, apease, scores) : [];
             const rated = list.filter(r => r.rated);
             const others = list.filter(r => !r.rated);
+            const fixed = BCW.topCandidates(needs, 5);
+            const exampleOf = (fn) => (theme && theme.examples ? theme.examples[fn] : null);
             const compName = (id) => COMPONENTS.find(c => c.id === id).name;
             const setRating = (fn, key, v) => update({ apease: { ...apease, [fn]: { ...(apease[fn] || {}), [key]: v } } });
 
@@ -458,16 +460,44 @@
                         <div>
                             <p className="text-sm text-slate-600 mb-1">診断結果で伸びしろのある要素に対応する介入のうち、必要度の高い上位5つを、部署の事情（APEASE）で評価します。各項目を ◎（良い）／○（普通）／△（課題あり）で選んでください。未入力は ○ として扱います。</p>
                             <p className="text-xs text-slate-500 mb-4">優先度 ＝ 必要度 × APEASE係数。上位2つが「最優先」、次の2つが「次に取り組む」、残りが「検討」です。</p>
-                            <ol className="space-y-4">
+                            <h3 className="text-lg font-bold text-slate-800 mb-2">A. APEASE評価（必要度の高い順）</h3>
+                            <ol data-testid="rating-list" className="space-y-4 mb-8">
+                                {fixed.map(fn => {
+                                    const f = FUNCTIONS[fn];
+                                    const ex = exampleOf(fn);
+                                    const mine = apease[fn] || {};
+                                    return (
+                                        <li key={fn} data-testid={'rate-card-' + fn} className="border border-slate-200 rounded-xl p-4 bg-white">
+                                            <h4 className="text-base font-bold text-slate-800 mb-1">{f.name}</h4>
+                                            <p data-testid={'rate-example-' + fn} className="text-sm text-slate-800 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 mb-2">{ex ? ex.text : f.plain}</p>
+                                            <div className="space-y-1">
+                                                {APEASE_CRITERIA.map(([key, label]) => (
+                                                    <div key={key} className="flex flex-wrap items-center gap-2">
+                                                        <span className="text-sm text-slate-700 flex-1 min-w-[10rem]">{label}</span>
+                                                        <div className="flex gap-1" role="group" aria-label={f.name + ' ' + label}>
+                                                            {APEASE_LEVELS.map(([v, mark, word]) => (
+                                                                <button key={v} type="button" data-testid={'rate-' + fn + '-' + key + '-' + v} aria-pressed={mine[key] === v} aria-label={label + '：' + mark + word}
+                                                                    onClick={() => setRating(fn, key, v)}
+                                                                    className={'w-10 py-1 rounded-lg border text-sm font-semibold ' + (mine[key] === v ? 'bg-teal-600 text-white border-teal-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50')}>{mark}</button>
+                                                            ))}
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </li>
+                                    );
+                                })}
+                            </ol>
+                            <h3 className="text-lg font-bold text-slate-800 mb-2">B. 優先順位（結果）</h3>
+                            <ol data-testid="result-list" className="space-y-4">
                                 {rated.map((r, idx) => {
                                     const f = FUNCTIONS[r.fn];
-                                    const ex = theme && theme.examples ? theme.examples[r.fn] : null;
-                                    const mine = apease[r.fn] || {};
+                                    const ex = exampleOf(r.fn);
                                     return (
                                         <li key={r.fn} data-testid={'card-' + r.fn} className="border border-slate-200 rounded-xl p-4 bg-white">
                                             <div className="flex flex-wrap items-center gap-2 mb-1">
                                                 <span className="text-sm font-bold text-slate-500">{idx + 1}.</span>
-                                                <h3 className="text-lg font-bold text-slate-800">{f.name}</h3>
+                                                <h4 className="text-lg font-bold text-slate-800">{f.name}</h4>
                                                 <span data-testid={'tier-' + r.fn} className={'text-xs font-semibold px-2 py-0.5 rounded-full ' + TIER_STYLE[r.tier]}>{TIER_LABEL[r.tier]}</span>
                                                 <span className="text-xs text-slate-500 ml-auto">必要度 {r.need.toFixed(2)} × 係数 {r.factor.toFixed(2)} ＝ 優先度 {r.priority.toFixed(2)}</span>
                                             </div>
@@ -476,21 +506,7 @@
                                                 <p data-testid={'example-' + r.fn}>{ex ? ex.text : f.plain}</p>
                                                 {ex && <RefLine refs={ex.refs} />}
                                             </div>
-                                            {f.caution && <p data-testid={'caution-' + r.fn} role="note" className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5 mb-2">{CAUTION_TEXT}</p>}
-                                            <div className="space-y-1">
-                                                {APEASE_CRITERIA.map(([key, label]) => (
-                                                    <div key={key} className="flex flex-wrap items-center gap-2">
-                                                        <span className="text-sm text-slate-700 flex-1 min-w-[10rem]">{label}</span>
-                                                        <div className="flex gap-1" role="group" aria-label={f.name + ' ' + label}>
-                                                            {APEASE_LEVELS.map(([v, mark, word]) => (
-                                                                <button key={v} type="button" data-testid={'rate-' + r.fn + '-' + key + '-' + v} aria-pressed={mine[key] === v} aria-label={label + '：' + mark + word}
-                                                                    onClick={() => setRating(r.fn, key, v)}
-                                                                    className={'w-10 py-1 rounded-lg border text-sm font-semibold ' + (mine[key] === v ? 'bg-teal-600 text-white border-teal-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50')}>{mark}</button>
-                                                            ))}
-                                                        </div>
-                                                    </div>
-                                                ))}
-                                            </div>
+                                            {f.caution && <p data-testid={'caution-' + r.fn} role="note" className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">{CAUTION_TEXT}</p>}
                                         </li>
                                     );
                                 })}

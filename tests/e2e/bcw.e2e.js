@@ -251,13 +251,14 @@ test('only top 5 candidates are rated; others listed as その他の候補', asy
   const { errors } = await openApp(page);
   await setupScenario(page, ALLC);
   assert.strictEqual(await page.locator('[data-testid^="card-"]').count(), 5);
-  assert.strictEqual(await page.locator('[data-testid^="rate-"]').count(), 5 * 5 * 3);
+  assert.strictEqual(await page.locator('[data-testid^="rate-"][aria-pressed]').count(), 5 * 5 * 3);
+  assert.strictEqual(await page.locator('[data-testid^="rate-card-"]').count(), 5);
   const other = page.getByTestId('other-candidates');
   assert.ok(await other.getByText('その他の候補').isVisible());
   assert.strictEqual(await other.locator('li').count(), 4);
   const txt = await other.innerText();
   assert.ok(txt.includes('インセンティブ') && txt.includes('できたことを認め'));
-  assert.strictEqual(await other.locator('[data-testid^="rate-"]').count(), 0);
+  assert.strictEqual(await other.locator('[data-testid^="rate-"][aria-pressed]').count(), 0);
   assert.deepStrictEqual(errors, []);
 });
 
@@ -287,11 +288,14 @@ test('changing APEASE reorders list and tier labels 最優先/次に取り組む
   assert.strictEqual(before.length, 5);
   const tiers = async () => Promise.all((await cardOrder(page)).map((fn) => page.getByTestId('tier-' + fn).innerText()));
   assert.deepStrictEqual(await tiers(), ['最優先', '最優先', '次に取り組む', '次に取り組む', '検討']);
+  const ratingOrder = () => page.locator('[data-testid^="rate-card-"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid').slice(10)));
+  const fixedOrder = await ratingOrder();
   const first = before[0];
   for (const k of ['P', 'A', 'Ac', 'S', 'E']) await page.getByTestId('rate-' + first + '-' + k + '-0').click();
   const after = await cardOrder(page);
   assert.strictEqual(after[4], first);
   assert.strictEqual(after[0], before[1]);
+  assert.deepStrictEqual(await ratingOrder(), fixedOrder); // 評価カードの順序は固定
   assert.strictEqual(await page.getByTestId('tier-' + first).innerText(), '検討');
   assert.strictEqual(await page.getByTestId('rate-' + first + '-P-0').getAttribute('aria-pressed'), 'true');
   // 保存されている
