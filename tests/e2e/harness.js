@@ -14,7 +14,7 @@ const CDN_MAP = [
   { re: /^https:\/\/unpkg\.com\/babel-standalone@6\/babel\.min\.js/, file: 'babel-standalone/babel.min.js' },
 ];
 
-// openApp(page, { blockStorage?, file? = 'bcw.html' }) -> { errors: string[] }
+// openApp(page, { blockStorage?, file? = 'bcw.html', tailwindFile? }) -> { errors: string[] }
 async function openApp(page, opts) {
   const o = opts || {};
   const file = o.file || 'bcw.html';
@@ -44,7 +44,9 @@ async function openApp(page, opts) {
       }
     }
     if (/cdn\.tailwindcss\.com/.test(url)) {
-      return route.fulfill({ status: 200, contentType: 'application/javascript', body: '/* tailwind stub */' });
+      // o.tailwindFile: スクリーンショット用に実ファイル（例：@tailwindcss/browser）を差し込む。未指定ならスタブ
+      const body = o.tailwindFile ? fs.readFileSync(o.tailwindFile) : '/* tailwind stub */';
+      return route.fulfill({ status: 200, contentType: 'application/javascript', body });
     }
     return route.abort();
   });
