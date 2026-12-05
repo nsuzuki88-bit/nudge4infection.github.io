@@ -245,6 +245,22 @@ async function setupScenario(page, weakComps) {
   }
   await gotoStep(page, 4);
 }
+test('APEASE choices are plain questions with worded answers (cost: ◎ = little burden)', async (page) => {
+  const { errors } = await openApp(page);
+  await setupScenario(page, ALLC);
+  const card = page.locator('[data-testid^="rate-card-"]').first();
+  const fn = (await card.getAttribute('data-testid')).slice(10);
+  const txt = await card.innerText();
+  for (const q of ['実際に続けられそうですか', 'どのくらいかかりますか', '納得して取り組めそうですか', '悪い影響', '全員に届きますか']) assert.ok(txt.includes(q), q);
+  assert.ok((await page.getByTestId('rate-' + fn + '-A-2').innerText()).includes('ほとんどかからない'));
+  assert.ok((await page.getByTestId('rate-' + fn + '-A-0').innerText()).includes('大きい'));
+  assert.ok((await page.getByTestId('rate-' + fn + '-P-1').innerText()).includes('工夫すればできる'));
+  assert.ok((await page.getByTestId('apease-tips').innerText()).includes('迷ったら真ん中（○）'));
+  await page.getByTestId('rate-' + fn + '-A-0').click();
+  assert.strictEqual(await page.getByTestId('rate-' + fn + '-A-0').getAttribute('aria-pressed'), 'true');
+  assert.deepStrictEqual(errors, []);
+});
+
 const cardOrder = async (page) => page.locator('[data-testid^="card-"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid').slice(5)));
 
 test('only top 5 candidates are rated; others listed as その他の候補', async (page) => {
