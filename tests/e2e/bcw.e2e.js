@@ -232,6 +232,141 @@ test('theme free-text mode persists across navigation and does not flip to prese
   assert.strictEqual(await page.getByLabel('項目名（自由入力）').inputValue(), HH);
 });
 
+
+// ---- Task 5: ④ APEASE ----
+const ALLC = ['cap_phys', 'cap_psy', 'opp_phys', 'opp_soc', 'mot_ref', 'mot_auto'];
+// weakComps は 1（全くそう思わない）、それ以外は 5。回答後に④へ移動
+async function setupScenario(page, weakComps) {
+  await createHandHygiene(page);
+  await gotoStep(page, 2);
+  for (const c of ALLC) {
+    const label = weakComps.indexOf(c) >= 0 ? '全くそう思わない' : 'とてもそう思う';
+    for (const n of [1, 2]) await page.getByTestId('q-' + c + '_' + n).getByRole('button', { name: label }).click();
+  }
+  await gotoStep(page, 4);
+}
+const cardOrder = async (page) => page.locator('[data-testid^="card-"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid').slice(5)));
+
+test('only top 5 candidates are rated; others listed as その他の候補', async (page) => {
+  const { errors } = await openApp(page);
+  await setupScenario(page, ALLC);
+  assert.strictEqual(await page.locator('[data-testid^="card-"]').count(), 5);
+  assert.strictEqual(await page.locator('[data-testid^="rate-"]').count(), 5 * 5 * 3);
+  const other = page.getByTestId('other-candidates');
+  assert.ok(await other.getByText('その他の候補').isVisible());
+  assert.strictEqual(await other.locator('li').count(), 4);
+  const txt = await other.innerText();
+  assert.ok(txt.includes('インセンティブ') && txt.includes('できたことを認め'));
+  assert.strictEqual(await other.locator('[data-testid^="rate-"]').count(), 0);
+  assert.deepStrictEqual(errors, []);
+});
+
+test('rating card shows theme-specific example text, not only function name', async (page) => {
+  await openApp(page);
+  await setupScenario(page, ALLC);
+  assert.ok((await page.getByTestId('example-education').innerText()).includes('WHOの「手指衛生の5つのタイミング」'));
+  const link = page.getByTestId('card-education').getByRole('link', { name: 'DOI' }).first();
+  assert.match(await link.getAttribute('href'), /^https:\/\/doi\.org\/10\./);
+  // 自由入力のテーマでは機能の説明文のみ・出典行なし
+  await page.getByRole('button', { name: '一覧へ' }).click();
+  await page.getByRole('button', { name: '新規作成' }).click();
+  await page.getByLabel('対象項目').selectOption({ label: '自由入力' });
+  await page.getByLabel('項目名（自由入力）').fill('独自の項目');
+  await gotoStep(page, 2);
+  for (const c of ALLC) for (const n of [1, 2]) await page.getByTestId('q-' + c + '_' + n).getByRole('button', { name: '全くそう思わない' }).click();
+  await gotoStep(page, 4);
+  assert.strictEqual(await page.getByTestId('example-education').innerText(), '知識や理解を深める（なぜ必要か、いつ行うかを伝える）');
+  const card = await page.getByTestId('card-education').innerText();
+  assert.ok(!card.includes('出典') && !card.includes('直接検証した研究'));
+});
+
+test('changing APEASE reorders list and tier labels 最優先/次に取り組む/検討', async (page) => {
+  await openApp(page);
+  await setupScenario(page, ALLC);
+  const before = await cardOrder(page);
+  assert.strictEqual(before.length, 5);
+  const tiers = async () => Promise.all((await cardOrder(page)).map((fn) => page.getByTestId('tier-' + fn).innerText()));
+  assert.deepStrictEqual(await tiers(), ['最優先', '最優先', '次に取り組む', '次に取り組む', '検討']);
+  const first = before[0];
+  for (const k of ['P', 'A', 'Ac', 'S', 'E']) await page.getByTestId('rate-' + first + '-' + k + '-0').click();
+  const after = await cardOrder(page);
+  assert.strictEqual(after[4], first);
+  assert.strictEqual(after[0], before[1]);
+  assert.strictEqual(await page.getByTestId('tier-' + first).innerText(), '検討');
+  assert.strictEqual(await page.getByTestId('rate-' + first + '-P-0').getAttribute('aria-pressed'), 'true');
+  // 保存されている
+  const lib = JSON.parse(await page.evaluate(() => localStorage.getItem('n4i_bcw_library_v1')));
+  assert.deepStrictEqual(lib[0].apease[first], { P: 0, A: 0, Ac: 0, S: 0, E: 0 });
+  await page.getByTestId('rate-' + first + '-P-2').click();
+  assert.deepStrictEqual(JSON.parse(await page.evaluate(() => localStorage.getItem('n4i_bcw_library_v1')))[0].apease[first], { P: 2, A: 0, Ac: 0, S: 0, E: 0 });
+});
+
+test('coercion/restriction always show caution text', async (page) => {
+  await openApp(page);
+  await setupScenario(page, ['mot_ref']);
+  assert.ok(await page.getByTestId('card-coercion').isVisible());
+  assert.ok((await page.getByTestId('caution-coercion').innerText()).includes('単独で用いず、他の介入と組み合わせてください'));
+  assert.strictEqual(await page.getByTestId('caution-education').count(), 0);
+});
+
+test('restriction card shows caution text', async (page) => {
+  await openApp(page);
+  await setupScenario(page, ['opp_phys']);
+  assert.ok(await page.getByTestId('card-restriction').isVisible());
+  assert.ok((await page.getByTestId('caution-restriction').innerText()).includes('単独で用いず、他の介入と組み合わせてください'));
+});
+
+test("example without refs shows 'この組み合わせを直接検証した研究は限られます'", async (page) => {
+  await openApp(page);
+  await setupScenario(page, ['mot_ref']);
+  assert.ok((await page.getByTestId('card-coercion').innerText()).includes('この組み合わせを直接検証した研究は限られます'));
+  assert.ok(!(await page.getByTestId('card-education').innerText()).includes('この組み合わせを直接検証した研究は限られます'));
+});
+
+test('rationale names source components (e.g. 物理的機会)', async (page) => {
+  await openApp(page);
+  await setupScenario(page, ['opp_phys']);
+  assert.strictEqual(await page.getByTestId('rationale-environmental_restructuring').innerText(), '物理的機会の伸びしろに対応');
+  await gotoStep(page, 2);
+  for (const n of [1, 2]) await page.getByTestId('q-cap_phys_' + n).getByRole('button', { name: '全くそう思わない' }).click();
+  await gotoStep(page, 4);
+  const r = await page.getByTestId('rationale-enablement').innerText();
+  assert.ok(r.includes('物理的機会') && r.includes('・') && r.endsWith('の伸びしろに対応'));
+});
+
+test("no weak components -> '現状の強みを維持しましょう'", async (page) => {
+  await openApp(page);
+  await setupScenario(page, []);
+  assert.ok(await page.getByText('現状の強みを維持しましょう').isVisible());
+  assert.strictEqual(await page.locator('[data-testid^="card-"]').count(), 0);
+  assert.strictEqual(await page.getByText('判定に必要な回答が不足しています').count(), 0);
+});
+
+test('radar does not draw null component at radius 0', async (page) => {
+  await openApp(page);
+  await createHandHygiene(page);
+  await gotoStep(page, 2);
+  for (const n of [1, 2]) await page.getByTestId('q-cap_phys_' + n).getByRole('button', { name: 'とてもそう思う' }).click();
+  for (const n of [1, 2]) await page.getByTestId('q-cap_psy_' + n).getByRole('button', { name: 'とてもそう思う' }).click();
+  for (const n of [1, 2]) await page.getByTestId('q-opp_phys_' + n).getByRole('button', { name: 'とてもそう思う' }).click();
+  await gotoStep(page, 3);
+  const pts = await page.locator('[data-testid="radar"] polygon').last().getAttribute('points');
+  assert.strictEqual(pts.trim().split(/\s+/).length, 3);
+  assert.ok(!pts.includes('180.0,170.0'));
+});
+
+test('import with null containers does not white-screen', async (page) => {
+  const { errors } = await openApp(page);
+  const buf = Buffer.from(JSON.stringify({ schema: 'n4i-bcw/1', id: 'z1', dept: '外来', theme: HH, date: '2026-12-05', answers: null, notes: null, apease: null, target: null, plan: null }));
+  await page.locator('input[type=file]').setInputFiles({ name: 'x.json', mimeType: 'application/json', buffer: buf });
+  await page.getByRole('button', { name: '開く' }).click();
+  await gotoStep(page, 2);
+  await gotoStep(page, 3);
+  await gotoStep(page, 4);
+  assert.ok(await page.getByText('判定に必要な回答が不足しています').isVisible());
+  assert.deepStrictEqual(errors, []);
+});
+
 (async () => {
   const browser = await chromium.launch();
   let failed = 0;

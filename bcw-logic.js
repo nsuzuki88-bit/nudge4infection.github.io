@@ -137,6 +137,11 @@ var BCW = (function () {
       if (k === '__proto__' || k === 'constructor' || k === 'prototype') return;
       base[k] = p[k];
     });
+    var isObj = function (v) { return v !== null && typeof v === 'object' && !Array.isArray(v); };
+    ['answers', 'notes', 'target', 'apease'].forEach(function (k) {
+      if (!isObj(base[k])) base[k] = k === 'answers' ? answers : (k === 'target' ? { who: '', whenWhere: '', what: '' } : {});
+    });
+    if (!Array.isArray(base.plan)) base.plan = [];
     return base;
   }
 

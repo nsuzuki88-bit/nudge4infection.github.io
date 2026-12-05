@@ -104,3 +104,13 @@ test('toCSV neutralises formula cells', () => {
   const row = L.toCSV([a]).split('\r\n')[1].split(',');
   assert.deepStrictEqual(row.slice(0, 3), ["'=SUM(A1)", "'@x", "'+1"]);
 });
+test('parseImport normalises null/non-object containers', () => {
+  const r = L.parseImport(JSON.stringify({ schema: 'n4i-bcw/1', id: 'x', dept: 'd', theme: 't', answers: null, notes: [], target: 'a', apease: null, plan: {} }));
+  assert.ok(r.ok);
+  const a = r.items[0];
+  assert.strictEqual(typeof a.answers, 'object'); assert.ok(!Array.isArray(a.answers)); assert.ok('cap_phys_1' in a.answers);
+  assert.deepStrictEqual(a.notes, {}); assert.deepStrictEqual(a.apease, {});
+  assert.deepStrictEqual(a.target, { who: '', whenWhere: '', what: '' });
+  assert.deepStrictEqual(a.plan, []);
+  assert.doesNotThrow(() => L.componentScores(a.answers));
+});
