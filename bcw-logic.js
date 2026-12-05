@@ -182,7 +182,7 @@ var BCW = (function () {
         .concat(COMPONENTS.map(function (c) { return scores[c.id] === null ? '' : Math.round(scores[c.id]); }))
         .concat(names);
     }));
-    return '﻿' + rows.map(function (r) { return r.map(csvField).join(','); }).join('\r\n');
+    return '\uFEFF' + rows.map(function (r) { return r.map(csvField).join(','); }).join('\r\n');
   }
 
   return {
