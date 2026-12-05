@@ -650,6 +650,10 @@ test('duplicate ids keep later updatedAt and show notice', async (page) => {
   assert.strictEqual(await page.getByTestId('compare-row').count(), 1);
   assert.strictEqual((await page.getByTestId('cell-cap_phys').innerText()).trim(), '100');
   assert.ok(await page.getByText('重複した診断を1件まとめました').isVisible());
+  await page.locator('input[type=file]').setInputFiles(jf('other.json', mkAssess({ id: 'o', dept: '外来' })));
+  await page.getByText('外来').first().waitFor({ state: 'attached' });
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid=compare-row]').length === 2);
+  assert.strictEqual(await page.getByTestId('dup-notice').count(), 0);
 });
 
 test('drag and drop onto drop zone loads files', async (page) => {

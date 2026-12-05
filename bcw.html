@@ -30,6 +30,8 @@
             }
             .no-print { display: none !important; }
             .print-only { display: block !important; }
+            #printable-area .overflow-x-auto { overflow: visible !important; }
+            #printable-area table { font-size: 9px; }
         }
         .print-only { display: none; }
     </style>
@@ -70,15 +72,6 @@
             } catch (e) { return false; }
         };
 
-        const downloadJSON = (data, filename) => {
-            const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url; a.download = filename;
-            document.body.appendChild(a); a.click(); document.body.removeChild(a);
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
-        };
-
         const downloadText = (text, filename, type) => {
             const blob = new Blob([text], { type: type });
             const url = URL.createObjectURL(blob);
@@ -87,6 +80,7 @@
             document.body.appendChild(a); a.click(); document.body.removeChild(a);
             setTimeout(() => URL.revokeObjectURL(url), 1000);
         };
+        const downloadJSON = (data, filename) => downloadText(JSON.stringify(data, null, 2), filename, 'application/json');
         const todayStr = () => {
             const d = new Date();
             const p = n => (n < 10 ? '0' : '') + n;
@@ -701,6 +695,8 @@
         const ComparisonView = ({ cmp, setCmp }) => {
             const fileRef = useRef(null);
             const [dragging, setDragging] = useState(false);
+            const cmpRef = useRef(cmp);
+            cmpRef.current = cmp;
             const { rows, filterDept, filterTheme, errors, dupCount } = cmp;
 
             const loadFiles = async (fileList) => {
@@ -708,7 +704,7 @@
                 if (!files.length) return;
                 const texts = await Promise.all(files.map(readFileText));
                 const byId = {};
-                cmp.rows.forEach(r => { byId[r.id] = r; });
+                cmpRef.current.rows.forEach(r => { byId[r.id] = r; });
                 const errs = [];
                 let dup = 0;
                 files.forEach((f, i) => {
@@ -722,7 +718,7 @@
                         } else byId[item.id] = item;
                     });
                 });
-                setCmp({ ...cmp, rows: Object.keys(byId).map(k => byId[k]), errors: errs, dupCount: cmp.dupCount + dup });
+                setCmp(prev => ({ ...prev, rows: Object.keys(byId).map(k => byId[k]), errors: errs, dupCount: dup }));
             };
 
             const onPick = (e) => { const fl = e.target.files; loadFiles(fl); e.target.value = ''; };
