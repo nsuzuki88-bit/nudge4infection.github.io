@@ -327,6 +327,25 @@ test("example without refs shows 'この組み合わせを直接検証した研�
   assert.ok(!(await page.getByTestId('card-education').innerText()).includes('この組み合わせを直接検証した研究は限られます'));
 });
 
+test('result card shows plain description and a BCT example (preset theme)', async (page) => {
+  await openApp(page);
+  await setupScenario(page, ALLC);
+  const card = await page.getByTestId('card-education').innerText();
+  assert.ok(card.includes('知識や理解を深める（なぜ必要か、いつ行うかを伝える）'));
+  assert.ok(card.includes('代表的な技法：') && card.includes('健康への影響に関する情報'));
+  assert.strictEqual(await page.getByTestId('plain-education').innerText(), '知識や理解を深める（なぜ必要か、いつ行うかを伝える）');
+});
+
+test('strength message adds partial note when some components are unanswered', async (page) => {
+  await openApp(page);
+  await createHandHygiene(page);
+  await gotoStep(page, 2);
+  for (const n of [1, 2]) await page.getByTestId('q-cap_phys_' + n).getByRole('button', { name: 'とてもそう思う' }).click();
+  await gotoStep(page, 4);
+  assert.ok(await page.getByText('現状の強みを維持しましょう').isVisible());
+  assert.ok(await page.getByText('一部の要素は未回答のため判定していません').isVisible());
+});
+
 test('rationale names source components (e.g. 物理的機会)', async (page) => {
   await openApp(page);
   await setupScenario(page, ['opp_phys']);
@@ -342,6 +361,7 @@ test("no weak components -> '現状の強みを維持しましょう'", async (p
   await openApp(page);
   await setupScenario(page, []);
   assert.ok(await page.getByText('現状の強みを維持しましょう').isVisible());
+  assert.strictEqual(await page.getByTestId('partial-note').count(), 0);
   assert.strictEqual(await page.locator('[data-testid^="card-"]').count(), 0);
   assert.strictEqual(await page.getByText('判定に必要な回答が不足しています').count(), 0);
 });
