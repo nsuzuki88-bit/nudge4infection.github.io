@@ -543,6 +543,193 @@ test('plan prefill alone does not set dirty flag or updatedAt', async (page) => 
   assert.strictEqual(after.plan.length, 2);
 });
 
+// ---- Task 7: ICT comparison view ----
+const QIDS = [];
+['cap_phys', 'cap_psy', 'opp_phys', 'opp_soc', 'mot_ref', 'mot_auto'].forEach((c) => { QIDS.push(c + '_1', c + '_2'); });
+const mkAssess = (o) => {
+  const answers = {};
+  QIDS.forEach((q) => { answers[q] = o.v === undefined ? 3 : o.v; });
+  if (o.answers) Object.assign(answers, o.answers);
+  return { schema: 'n4i-bcw/1', id: o.id, dept: o.dept, theme: o.theme || HH, date: o.date || '2026-12-01', author: '', target: { who: '', whenWhere: '', what: '' }, answers, notes: {}, apease: {}, plan: [], reassessDate: '', updatedAt: o.updatedAt || '2026-12-01T00:00:00.000Z' };
+};
+const jf = (name, data) => ({ name, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) });
+async function openCompare(page) {
+  const r = await openApp(page);
+  await page.getByRole('button', { name: 'ICT 比較ビュー' }).click();
+  await page.getByRole('heading', { name: 'ICT 比較ビュー' }).waitFor();
+  return r;
+}
+
+test('loads 3 files via file input; table shows 3 rows with 6 colored score cells', async (page) => {
+  const { errors } = await openCompare(page);
+  await page.locator('input[type=file]').setInputFiles([
+    jf('a.json', mkAssess({ id: 'a', dept: 'ICU', v: 1 })),
+    jf('b.json', [mkAssess({ id: 'b', dept: '外来', v: 3 }), mkAssess({ id: 'c', dept: '内科', v: 5 })]),
+  ]);
+  await page.getByTestId('compare-row').first().waitFor();
+  const rows = page.getByTestId('compare-row');
+  assert.strictEqual(await rows.count(), 3);
+  const classes = [];
+  for (let i = 0; i < 3; i++) {
+    const cells = rows.nth(i).locator('[data-testid^="cell-"]');
+    assert.strictEqual(await cells.count(), 6);
+    classes.push(await cells.first().getAttribute('data-class'));
+  }
+  // sorted by 部署 (ja): ICU, 内科, 外来 -> 部署 localeCompare ja ordering; just check set of classes
+  assert.deepStrictEqual(classes.slice().sort(), ['focus', 'strength', 'watch']);
+  const icu = rows.filter({ hasText: 'ICU' });
+  assert.strictEqual((await icu.locator('[data-testid="cell-cap_phys"]').innerText()).trim(), '0');
+  assert.strictEqual((await rows.filter({ hasText: '内科' }).locator('[data-testid="cell-cap_phys"]').innerText()).trim(), '100');
+  assert.deepStrictEqual(errors, []);
+});
+
+test('unknown scores show dash; top interventions shown', async (page) => {
+  await openCompare(page);
+  const empty = mkAssess({ id: 'e', dept: '空', v: null });
+  await page.locator('input[type=file]').setInputFiles([jf('e.json', empty), jf('f.json', mkAssess({ id: 'f', dept: '低', v: 1 }))]);
+  await page.getByTestId('compare-row').first().waitFor();
+  const er = page.getByTestId('compare-row').filter({ hasText: '空' });
+  assert.strictEqual((await er.locator('[data-testid="cell-mot_auto"]').innerText()).trim(), '—');
+  assert.strictEqual(await er.locator('[data-testid="cell-mot_auto"]').getAttribute('data-class'), 'unknown');
+  assert.strictEqual((await er.getByTestId('compare-top').innerText()).trim(), '—');
+  const lr = page.getByTestId('compare-row').filter({ hasText: '低' });
+  const top = (await lr.getByTestId('compare-top').innerText()).trim();
+  assert.ok(top !== '—' && top.includes('、'));
+});
+
+test('bad file and cfir2 file are rejected with message; good files still load', async (page) => {
+  await openCompare(page);
+  await page.locator('input[type=file]').setInputFiles([
+    jf('good.json', mkAssess({ id: 'g', dept: 'ICU' })),
+    { name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('これはJSONではない') },
+    jf('cfir2.json', { schema: 'cfir2/1', id: 'x', dept: '外来', theme: 'x' }),
+  ]);
+  await page.getByTestId('compare-row').first().waitFor();
+  assert.strictEqual(await page.getByTestId('compare-row').count(), 1);
+  assert.ok(await page.getByText('bad.json：このアプリのファイルではありません').isVisible());
+  assert.ok(await page.getByText('cfir2.json：このアプリのファイルではありません').isVisible());
+});
+
+test('same dept x theme rows sorted by date', async (page) => {
+  await openCompare(page);
+  await page.locator('input[type=file]').setInputFiles([
+    jf('1.json', mkAssess({ id: 'm3', dept: 'ICU', date: '2027-03-01' })),
+    jf('2.json', mkAssess({ id: 'm1', dept: 'ICU', date: '2026-06-01' })),
+    jf('3.json', mkAssess({ id: 'm2', dept: 'ICU', date: '2026-12-01' })),
+  ]);
+  await page.getByTestId('compare-row').first().waitFor();
+  const dates = await page.getByTestId('compare-row').evaluateAll((els) => els.map((e) => e.children[2].textContent));
+  assert.deepStrictEqual(dates, ['2026-06-01', '2026-12-01', '2027-03-01']);
+});
+
+test('filters by dept and theme', async (page) => {
+  await openCompare(page);
+  await page.locator('input[type=file]').setInputFiles([
+    jf('1.json', mkAssess({ id: '1', dept: 'ICU' })),
+    jf('2.json', mkAssess({ id: '2', dept: '外来' })),
+    jf('3.json', mkAssess({ id: '3', dept: '外来', theme: 'カテーテル関連血流感染予防' })),
+  ]);
+  await page.getByTestId('compare-row').first().waitFor();
+  assert.strictEqual(await page.getByLabel('部署').inputValue(), '__all__');
+  await page.getByLabel('部署').selectOption({ label: '外来' });
+  assert.strictEqual(await page.getByTestId('compare-row').count(), 2);
+  await page.getByLabel('項目').selectOption({ label: HH });
+  assert.strictEqual(await page.getByTestId('compare-row').count(), 1);
+  await page.getByLabel('項目').selectOption({ label: 'すべて' });
+  await page.getByLabel('部署').selectOption({ label: 'すべて' });
+  assert.strictEqual(await page.getByTestId('compare-row').count(), 3);
+});
+
+test('duplicate ids keep later updatedAt and show notice', async (page) => {
+  await openCompare(page);
+  await page.locator('input[type=file]').setInputFiles([
+    jf('old.json', mkAssess({ id: 'd', dept: 'ICU', v: 1, updatedAt: '2026-01-01T00:00:00.000Z' })),
+    jf('new.json', mkAssess({ id: 'd', dept: 'ICU', v: 5, updatedAt: '2026-06-01T00:00:00.000Z' })),
+  ]);
+  await page.getByTestId('compare-row').first().waitFor();
+  assert.strictEqual(await page.getByTestId('compare-row').count(), 1);
+  assert.strictEqual((await page.getByTestId('cell-cap_phys').innerText()).trim(), '100');
+  assert.ok(await page.getByText('重複した診断を1件まとめました').isVisible());
+});
+
+test('drag and drop onto drop zone loads files', async (page) => {
+  await openCompare(page);
+  const dt = await page.evaluateHandle((json) => {
+    const d = new DataTransfer();
+    d.items.add(new File([json], 'dropped.json', { type: 'application/json' }));
+    return d;
+  }, JSON.stringify(mkAssess({ id: 'dd', dept: 'ドロップ部署' })));
+  await page.getByTestId('drop-zone').dispatchEvent('drop', { dataTransfer: dt });
+  await page.getByTestId('compare-row').first().waitFor();
+  assert.strictEqual(await page.getByTestId('compare-row').count(), 1);
+});
+
+test('CSV download has BOM; clear empties; compare does not touch library or localStorage', async (page) => {
+  await recordDownloadName(page);
+  await openCompare(page);
+  await page.locator('input[type=file]').setInputFiles([
+    jf('1.json', mkAssess({ id: '1', dept: 'ICU', v: 1 })),
+    jf('2.json', mkAssess({ id: '2', dept: '外来' })),
+  ]);
+  await page.getByTestId('compare-row').first().waitFor();
+  await page.getByLabel('部署').selectOption({ label: 'ICU' });
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'CSVで書き出し' }).click()]);
+  assert.match(await page.evaluate(() => window.__dlName), /^BCW_比較_\d{4}-\d{2}-\d{2}\.csv$/);
+  const buf = require('fs').readFileSync(await dl.path());
+  assert.deepStrictEqual([buf[0], buf[1], buf[2]], [0xEF, 0xBB, 0xBF]);
+  const text = buf.toString('utf8');
+  assert.ok(text.includes('ICU') && !text.includes('外来') && text.includes('\r\n'));
+  assert.strictEqual(await page.evaluate(() => localStorage.getItem('n4i_bcw_library_v1')), null);
+  assert.strictEqual(await page.getByText('未保存の変更があります。ファイルに保存してください').count(), 0);
+  await page.getByRole('button', { name: 'クリア' }).click();
+  assert.strictEqual(await page.getByTestId('compare-row').count(), 0);
+  await page.getByRole('button', { name: '診断ライブラリ' }).click();
+  assert.ok(await page.getByText('保存済みの診断（0件）').isVisible());
+});
+
+test('print button calls window.print in compare view; rows persist across tab switch', async (page) => {
+  await page.addInitScript(() => { window.__printed = 0; window.print = () => { window.__printed++; }; });
+  await openCompare(page);
+  await page.locator('input[type=file]').setInputFiles(jf('1.json', mkAssess({ id: '1', dept: 'ICU' })));
+  await page.getByTestId('compare-row').first().waitFor();
+  await page.getByRole('button', { name: '印刷' }).click();
+  assert.strictEqual(await page.evaluate(() => window.__printed), 1);
+  await page.getByRole('button', { name: '診断ライブラリ' }).click();
+  await page.getByRole('button', { name: 'ICT 比較ビュー' }).click();
+  assert.strictEqual(await page.getByTestId('compare-row').count(), 1);
+});
+
+// ---- Task 7: library import overwrite confirm / dirty ----
+test('library import of existing id asks confirm; cancel keeps existing, accept overwrites', async (page) => {
+  await openApp(page);
+  const first = mkAssess({ id: 'ow', dept: 'ICU', v: 1, updatedAt: '2026-01-01T00:00:00.000Z' });
+  await page.locator('input[type=file]').setInputFiles(jf('a.json', first));
+  await page.getByRole('button', { name: '開く' }).waitFor();
+  const stored = async () => JSON.parse(await page.evaluate(() => localStorage.getItem('n4i_bcw_library_v1')));
+  const second = mkAssess({ id: 'ow', dept: '上書き後', v: 5 });
+  let msg = '';
+  page.once('dialog', (d) => { msg = d.message(); d.dismiss(); });
+  await page.locator('input[type=file]').setInputFiles(jf('b.json', second));
+  await page.waitForTimeout(300);
+  assert.strictEqual(msg, '同じ診断がすでにあります。上書きしますか？');
+  let lib = await stored();
+  assert.strictEqual(lib.length, 1);
+  assert.strictEqual(lib[0].dept, 'ICU');
+  page.once('dialog', (d) => d.accept());
+  await page.locator('input[type=file]').setInputFiles(jf('b.json', second));
+  await page.getByText('上書き後').first().waitFor();
+  lib = await stored();
+  assert.strictEqual(lib.length, 1);
+  assert.strictEqual(lib[0].dept, '上書き後');
+});
+
+test('library import does not set unsaved-export dirty flag', async (page) => {
+  await openApp(page);
+  await page.locator('input[type=file]').setInputFiles(jf('a.json', mkAssess({ id: 'nd', dept: 'ICU' })));
+  await page.getByRole('button', { name: '開く' }).waitFor();
+  assert.strictEqual(await page.getByText('未保存の変更があります。ファイルに保存してください').count(), 0);
+});
+
 (async () => {
   const browser = await chromium.launch();
   let failed = 0;
