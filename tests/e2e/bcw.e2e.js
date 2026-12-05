@@ -748,6 +748,33 @@ test('print font-size 9px applies to compare table only, not step 5 plan table',
   assert.strictEqual(await page.getByTestId('compare-table').evaluate((e) => getComputedStyle(e).fontSize), '9px');
 });
 
+test('references modal lists 12 refs with DOI links', async (page) => {
+  const refs = require('../../bcw-data.js').REFERENCES;
+  const ids = Object.keys(refs);
+  const withDoi = ids.filter((k) => refs[k].doi).length;
+  assert.strictEqual(ids.length, 12);
+  const { errors } = await openApp(page);
+  await page.getByRole('button', { name: '参考文献' }).click();
+  const modal = page.getByTestId('references-modal');
+  await modal.waitFor();
+  assert.strictEqual(await modal.getByTestId('reference-item').count(), 12);
+  assert.strictEqual(await modal.locator('a[href^="https://doi.org/"]').count(), withDoi);
+  assert.strictEqual(withDoi, 11);
+  assert.ok((await modal.innerText()).indexOf('たたき台') >= 0);
+  await modal.getByRole('button', { name: '閉じる' }).click();
+  assert.strictEqual(await page.getByTestId('references-modal').count(), 0);
+  assert.deepStrictEqual(errors, []);
+});
+
+for (const f of ['index.html', 'cfir2.html']) {
+  test('sister page ' + f + ' renders with no errors and links to bcw.html', async (page) => {
+    const { errors } = await openApp(page, { file: f });
+    await page.locator('a[href="./bcw.html"]').first().waitFor();
+    assert.ok((await page.locator('a[href="./bcw.html"]').first().innerText()).indexOf('BCW×COM-B') >= 0);
+    assert.deepStrictEqual(errors, []);
+  });
+}
+
 (async () => {
   const browser = await chromium.launch();
   let failed = 0;

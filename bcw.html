@@ -105,6 +105,7 @@
         const IconPlus = Icon(<React.Fragment><path d="M5 12h14"/><path d="M12 5v14"/></React.Fragment>);
         const IconCheck = Icon(<polyline points="20 6 9 17 4 12"/>);
         const IconTrash = Icon(<React.Fragment><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></React.Fragment>);
+        const IconInfo = Icon(<React.Fragment><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></React.Fragment>);
         const IconList = Icon(<React.Fragment><line x1="8" x2="21" y1="6" y2="6"/><line x1="8" x2="21" y1="12" y2="12"/><line x1="8" x2="21" y1="18" y2="18"/><line x1="3" x2="3.01" y1="6" y2="6"/><line x1="3" x2="3.01" y1="12" y2="12"/><line x1="3" x2="3.01" y1="18" y2="18"/></React.Fragment>);
         const IconAlert = Icon(<React.Fragment><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></React.Fragment>);
 
@@ -839,6 +840,36 @@
             );
         };
 
+        /* ============ 参考文献モーダル ============ */
+        const ReferencesModal = ({ onClose }) => {
+            const R = window.BCW_DATA.REFERENCES;
+            const ids = Object.keys(R);
+            return (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 no-print" onClick={onClose}>
+                    <div role="dialog" aria-modal="true" aria-label="参考文献" data-testid="references-modal"
+                        className="bg-white rounded-2xl shadow-xl max-w-3xl w-full max-h-[85vh] overflow-y-auto p-6" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex justify-between items-start mb-3">
+                            <h2 className="text-xl font-bold text-slate-800">参考文献</h2>
+                            <button onClick={onClose} aria-label="閉じる" className="px-3 py-1 text-slate-600 hover:bg-slate-100 rounded-lg">閉じる</button>
+                        </div>
+                        <p className="text-sm text-slate-600 mb-3">COM-B の質問項目、介入機能との対応、介入例は、以下の文献を参考にしています。</p>
+                        <p className="text-sm bg-amber-50 border border-amber-200 text-amber-900 rounded-lg p-3 mb-4">臨床例の文面（介入例など）はたたき台です。ICN（感染管理認定看護師）などの専門職によるレビューのうえ、自施設の状況に合わせて調整してください。</p>
+                        <ul className="space-y-3">
+                            {ids.map(id => (
+                                <li key={id} data-testid="reference-item" className="p-3 bg-slate-50 rounded-lg border border-slate-100">
+                                    <p className="font-semibold text-slate-800 text-sm">{R[id].short}</p>
+                                    <p className="text-slate-600 text-xs mt-1">{R[id].citation}</p>
+                                    {R[id].doi && (
+                                        <a className="text-teal-700 text-xs underline" href={'https://doi.org/' + R[id].doi} target="_blank" rel="noopener noreferrer">{'doi:' + R[id].doi}</a>
+                                    )}
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                </div>
+            );
+        };
+
         /* ============ App ============ */
         const App = () => {
             const [view, setView] = useState('library');
@@ -848,6 +879,7 @@
             const [dirtySinceExport, setDirty] = useState(false);
             const [storageOk, setStorageOk] = useState(() => storageProbe());
             const [importError, setImportError] = useState('');
+            const [refOpen, setRefOpen] = useState(false);
             const [cmp, setCmp] = useState({ rows: [], filterDept: ALL, filterTheme: ALL, errors: [], dupCount: 0 });
             const libRef = useRef(library);
 
@@ -927,6 +959,9 @@
                                 <a href="./index.html" className="flex items-center gap-1 hover:bg-teal-700 px-3 py-1.5 rounded transition-colors" title="EASTナッジ設計ツールへ">
                                     <IconArrowLeft className="w-4 h-4" /> EASTツール
                                 </a>
+                                <button onClick={() => setRefOpen(true)} className="flex items-center gap-1 hover:bg-teal-700 px-3 py-1.5 rounded transition-colors">
+                                    <IconInfo className="w-4 h-4" /> 参考文献
+                                </button>
                                 {!inCompare && (
                                     <button onClick={() => { setView('compare'); setCurrent(null); }} className="flex items-center gap-1 hover:bg-teal-700 px-3 py-1.5 rounded transition-colors">
                                         <IconList className="w-4 h-4" /> ICT 比較ビュー
@@ -950,6 +985,8 @@
                             </div>
                         </div>
                     </header>
+
+                    {refOpen && <ReferencesModal onClose={() => setRefOpen(false)} />}
 
                     {(dirtySinceExport || !storageOk) && (
                         <div className="bg-amber-50 border-b border-amber-200 text-amber-900 text-sm no-print">

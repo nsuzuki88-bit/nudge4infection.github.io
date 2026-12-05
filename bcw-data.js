@@ -279,7 +279,7 @@ var BCW_DATA = (function () {
     },
     ivers2025: {
       short: 'Ivers ら 2025（監査とフィードバックの Cochrane レビュー）',
-      citation: 'Ivers NM, et al. Audit and feedback: effects on professional practice. Cochrane Database Syst Rev. 2025;CD000259.pub4.',
+      citation: 'Ivers NM, et al. Audit and feedback: effects on professional practice. Cochrane Database Syst Rev. 2025;3:CD000259.',
       doi: '10.1002/14651858.CD000259.pub4',
       oa: true
     },
