@@ -391,6 +391,123 @@ test('import with null containers does not white-screen', async (page) => {
   assert.deepStrictEqual(errors, []);
 });
 
+// ---- Task 6: step 5 ----
+async function rateToPlan(page) {
+  await createHandHygiene(page);
+  await gotoStep(page, 2);
+  await answerAll(page, 'あまりそう思わない');
+  await gotoStep(page, 5);
+  await page.getByTestId('step-panel-5').waitFor();
+}
+async function recordDownloadName(page) {
+  await page.addInitScript(() => {
+    const orig = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () { window.__dlName = this.download; return orig.apply(this, arguments); };
+  });
+}
+
+test('plan rows prefilled from 最優先 interventions; editable', async (page) => {
+  const { errors } = await openApp(page);
+  await rateToPlan(page);
+  const rows = page.locator('[data-testid^="plan-row-"]');
+  assert.strictEqual(await rows.count(), 2);
+  const stored = async () => JSON.parse(await page.evaluate(() => localStorage.getItem('n4i_bcw_library_v1')))[0];
+  const plan0 = (await stored()).plan;
+  assert.strictEqual(plan0.length, 2);
+  assert.ok(plan0[0].action.length > 0);
+  assert.strictEqual(plan0[0].owner, '');
+  assert.strictEqual(await page.getByLabel('評価指標 1').getAttribute('placeholder'), '例：直接観察による手指衛生遵守率、消毒剤使用量');
+  await page.getByLabel('担当者 1').fill('リンクナース');
+  await page.getByLabel('具体的な内容 1').fill('独自の内容');
+  // user edits persist across navigation (no re-prefill)
+  await gotoStep(page, 4);
+  await gotoStep(page, 5);
+  assert.strictEqual(await page.getByLabel('担当者 1').inputValue(), 'リンクナース');
+  assert.strictEqual(await page.getByLabel('具体的な内容 1').inputValue(), '独自の内容');
+  // delete a row, add a row
+  await page.getByRole('button', { name: '行を削除 2' }).click();
+  assert.strictEqual(await rows.count(), 1);
+  await page.locator('#plan-add-fn').selectOption({ index: 1 });
+  await page.getByRole('button', { name: '追加', exact: true }).click();
+  assert.strictEqual(await rows.count(), 2);
+  await page.getByLabel('期限 1').fill('2027-03-01');
+  await page.locator('#f-reassess').fill('2027-03-05');
+  const s = await stored();
+  assert.strictEqual(s.plan.length, 2);
+  assert.strictEqual(s.plan[0].owner, 'リンクナース');
+  assert.strictEqual(s.plan[0].due, '2027-03-01');
+  assert.strictEqual(s.reassessDate, '2027-03-05');
+  assert.ok(await page.getByText('目安：3か月後').isVisible());
+  assert.deepStrictEqual(errors, []);
+});
+
+test('export downloads file named by exportFilename and clears dirty banner', async (page) => {
+  await recordDownloadName(page);
+  await openApp(page);
+  await rateToPlan(page);
+  assert.ok(await page.getByText('未保存の変更があります。ファイルに保存してください').isVisible());
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /ファイルに保存/ }).click()]);
+  assert.ok(dl);
+  assert.match(await page.evaluate(() => window.__dlName), /^BCW_ICU_HCU_手指衛生（5つのタイ_\d{4}-\d{2}-\d{2}\.json$/);
+  assert.strictEqual(await page.getByText('未保存の変更があります。ファイルに保存してください').count(), 0);
+  // step-5 button reuses the same export
+  await page.getByLabel('担当者 1').fill('x');
+  assert.ok(await page.getByText('未保存の変更があります。ファイルに保存してください').isVisible());
+  const [dl2] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'JSONで書き出し' }).click()]);
+  assert.ok(dl2);
+  assert.strictEqual(await page.getByText('未保存の変更があります。ファイルに保存してください').count(), 0);
+});
+
+test('re-import the downloaded single-assessment file restores identical assessment', async (page) => {
+  await openApp(page);
+  await rateToPlan(page);
+  await page.getByLabel('担当者 1').fill('リンクナース');
+  await page.locator('#f-reassess').fill('2027-03-05');
+  const before = JSON.parse(await page.evaluate(() => localStorage.getItem('n4i_bcw_library_v1')))[0];
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /ファイルに保存/ }).click()]);
+  const p = await dl.path();
+  const fileData = JSON.parse(require('fs').readFileSync(p, 'utf8'));
+  assert.ok(!Array.isArray(fileData));
+  assert.strictEqual(fileData.id, before.id);
+  await page.getByRole('button', { name: '一覧へ' }).click();
+  page.once('dialog', (d) => d.accept());
+  await page.getByRole('button', { name: '削除' }).click();
+  assert.strictEqual(JSON.parse(await page.evaluate(() => localStorage.getItem('n4i_bcw_library_v1'))).length, 0);
+  await page.locator('input[type=file]').setInputFiles(p);
+  await page.getByRole('button', { name: '開く' }).waitFor();
+  const after = JSON.parse(await page.evaluate(() => localStorage.getItem('n4i_bcw_library_v1')));
+  assert.strictEqual(after.length, 1);
+  assert.deepStrictEqual(after[0], before);
+});
+
+test('print media: only #printable-area visible', async (page) => {
+  await openApp(page);
+  await rateToPlan(page);
+  await page.emulateMedia({ media: 'print' });
+  assert.ok(await page.getByTestId('printable-area').isVisible());
+  assert.ok(await page.getByTestId('radar').isVisible());
+  assert.ok(await page.getByTestId('print-priority').isVisible());
+  assert.ok(await page.getByTestId('plan-table').isVisible());
+  assert.ok(await page.getByText('この質問は文献を参考に作成した振り返り用であり、検証済みの尺度ではありません').isVisible());
+  assert.ok(!(await page.getByRole('heading', { name: /BCW×COM-B/, level: 1 }).isVisible()));
+  assert.ok(!(await page.getByRole('button', { name: /ファイルに保存/ }).isVisible()));
+  assert.ok(!(await page.getByRole('button', { name: '印刷 / PDF保存' }).isVisible()));
+  assert.ok(!(await page.getByRole('button', { name: '次へ' }).isVisible()));
+  assert.ok(!(await page.getByRole('button', { name: '行を削除 1' }).isVisible()));
+  assert.ok(!(await page.getByText('未保存の変更があります。ファイルに保存してください').isVisible()));
+  assert.strictEqual(await page.evaluate(() => getComputedStyle(document.querySelector('header.no-print')).display), 'none');
+  await page.emulateMedia({ media: 'screen' });
+  assert.ok(await page.getByRole('button', { name: '印刷 / PDF保存' }).isVisible());
+});
+
+test('print button calls window.print', async (page) => {
+  await page.addInitScript(() => { window.__printed = 0; window.print = () => { window.__printed++; }; });
+  await openApp(page);
+  await rateToPlan(page);
+  await page.getByRole('button', { name: '印刷 / PDF保存' }).click();
+  assert.strictEqual(await page.evaluate(() => window.__printed), 1);
+});
+
 (async () => {
   const browser = await chromium.launch();
   let failed = 0;

@@ -231,15 +231,6 @@
             );
         };
 
-        /* ============ Steps 2-5 プレースホルダー ============ */
-        const PlaceholderStep = ({ step }) => (
-            <div data-testid={'step-panel-' + step} className="max-w-3xl mx-auto bg-white p-8 rounded-2xl shadow-sm border border-slate-100">
-                <h2 className="text-2xl font-bold text-slate-800 mb-2">{STEP_LABELS[step - 1]}</h2>
-                <p className="text-sm text-slate-500">この画面は準備中です。</p>
-            </div>
-        );
-
-
         /* ============ 共通：判定の表示 ============ */
         const CLASS_LABEL = { focus: '重点課題', watch: '要注意', strength: '強み', unknown: '判定不能' };
         const CLASS_STYLE = {
@@ -433,7 +424,8 @@
             );
         };
 
-        const PriorityStep = ({ a, update }) => {
+        /* ④と⑤で共有する優先順位の計算 */
+        const derivePriority = (a) => {
             const FUNCTIONS = window.BCW_DATA.FUNCTIONS;
             const scores = BCW.componentScores(a.answers);
             const none = COMPONENTS.every(c => typeof scores[c.id] !== 'number');
@@ -442,12 +434,17 @@
             const apease = a.apease || {};
             const theme = THEMES.find(t => t.name === a.theme);
             const list = hasCandidates ? BCW.prioritize(needs, apease, scores) : [];
-            const rated = list.filter(r => r.rated);
-            const others = list.filter(r => !r.rated);
-            const fixed = BCW.topCandidates(needs, 5);
             const exampleOf = (fn) => (theme && theme.examples ? theme.examples[fn] : null);
             const exampleText = (fn) => { const e = exampleOf(fn); return e ? e.text : FUNCTIONS[fn].plain; };
             const compName = (id) => COMPONENTS.find(c => c.id === id).name;
+            return { FUNCTIONS, scores, none, needs, hasCandidates, apease, list, exampleOf, exampleText, compName };
+        };
+
+        const PriorityStep = ({ a, update }) => {
+            const { FUNCTIONS, scores, none, needs, hasCandidates, apease, list, exampleOf, exampleText, compName } = derivePriority(a);
+            const rated = list.filter(r => r.rated);
+            const others = list.filter(r => !r.rated);
+            const fixed = BCW.topCandidates(needs, 5);
             const setRating = (fn, key, v) => update({ apease: { ...apease, [fn]: { ...(apease[fn] || {}), [key]: v } } });
 
             return (
@@ -526,6 +523,147 @@
                             )}
                         </div>
                     )}
+                </div>
+            );
+        };
+
+        /* ============ Step5: 実施計画・出力 ============ */
+        const METRIC_PLACEHOLDER = '例：直接観察による手指衛生遵守率、消毒剤使用量';
+        const PlanStep = ({ a, update, onExport }) => {
+            const { FUNCTIONS, scores, list, exampleText, exampleOf, compName } = derivePriority(a);
+            const plan = Array.isArray(a.plan) ? a.plan : [];
+            const [addFn, setAddFn] = useState('');
+
+            useEffect(() => {
+                if (plan.length === 0) {
+                    const rows = list.filter(r => r.tier === 'top' && r.rated).map(r => ({ fn: r.fn, action: exampleText(r.fn), owner: '', due: '', metric: '' }));
+                    if (rows.length) update({ plan: rows });
+                }
+            }, []);
+
+            const setRow = (i, k, v) => update({ plan: plan.map((r, j) => j === i ? { ...r, [k]: v } : r) });
+            const delRow = (i) => update({ plan: plan.filter((r, j) => j !== i) });
+            const addRow = () => {
+                if (!addFn) return;
+                update({ plan: plan.concat([{ fn: addFn, action: exampleText(addFn), owner: '', due: '', metric: '' }]) });
+                setAddFn('');
+            };
+            const fnName = (fn) => (FUNCTIONS[fn] ? FUNCTIONS[fn].name : fn);
+            const t = a.target || {};
+            const prioritized = list.filter(r => r.rated);
+            const cellCls = 'w-full p-1.5 border border-slate-300 rounded bg-white text-sm';
+
+            return (
+                <div data-testid="step-panel-5" className="max-w-3xl mx-auto space-y-4">
+                    <div className="no-print bg-white p-6 rounded-2xl shadow-sm border border-slate-100 space-y-3">
+                        <h2 className="text-2xl font-bold text-slate-800">{STEP_LABELS[4]}</h2>
+                        <p className="text-sm text-slate-600">採用する介入を選び、担当者・期限・評価指標を入力してください。最優先の介入が初期値として入っています。</p>
+                        <div className="flex flex-wrap gap-2">
+                            <button type="button" onClick={() => window.print()} className="px-4 py-2 bg-teal-700 text-white rounded-lg font-bold hover:bg-teal-800">印刷 / PDF保存</button>
+                            <button type="button" onClick={onExport} className="px-4 py-2 border border-teal-600 text-teal-700 rounded-lg font-bold hover:bg-teal-50">JSONで書き出し</button>
+                        </div>
+                    </div>
+
+                    <div id="printable-area" data-testid="printable-area" className="bg-white p-8 rounded-2xl shadow-sm border border-slate-100 space-y-6">
+                        <header className="border-b border-slate-300 pb-3">
+                            <h2 className="text-xl font-bold text-slate-800 mb-2">BCW×COM-B 実施計画</h2>
+                            <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm text-slate-700">
+                                <div><dt className="inline font-semibold">部署：</dt><dd className="inline">{a.dept || '（未入力）'}</dd></div>
+                                <div><dt className="inline font-semibold">項目：</dt><dd className="inline">{a.theme || '（未入力）'}</dd></div>
+                                <div><dt className="inline font-semibold">評価日：</dt><dd className="inline">{a.date}</dd></div>
+                                <div><dt className="inline font-semibold">記入者：</dt><dd className="inline">{a.author || '（未記入）'}</dd></div>
+                                <div className="col-span-2"><dt className="inline font-semibold">ターゲット行動：</dt><dd className="inline">{[t.who, t.whenWhere, t.what].filter(Boolean).join(' ／ ') || '（未入力）'}</dd></div>
+                            </dl>
+                        </header>
+
+                        <section>
+                            <h3 className="text-base font-bold text-slate-800 mb-1">COM-B 診断結果</h3>
+                            <RadarChart scores={scores} />
+                            <ul data-testid="print-scores" className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
+                                {COMPONENTS.map(c => {
+                                    const sc = scores[c.id];
+                                    return (
+                                        <li key={c.id} className="flex justify-between border-b border-slate-100 py-0.5">
+                                            <span>{c.name}</span>
+                                            <span>{typeof sc === 'number' ? Math.round(sc) + '点' : '―'}（{CLASS_LABEL[BCW.classify(sc)]}）</span>
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        </section>
+
+                        <section>
+                            <h3 className="text-base font-bold text-slate-800 mb-1">介入の優先順位</h3>
+                            {prioritized.length === 0 ? (
+                                <p className="text-sm text-slate-500">優先順位をつける介入の候補はありません。</p>
+                            ) : (
+                                <ol data-testid="print-priority" className="space-y-2">
+                                    {prioritized.map((r, idx) => {
+                                        const ex = exampleOf(r.fn);
+                                        return (
+                                            <li key={r.fn} className="border border-slate-200 rounded-lg p-2 text-sm" style={{ breakInside: 'avoid' }}>
+                                                <p><span className="font-bold">{idx + 1}. {FUNCTIONS[r.fn].name}</span>
+                                                    <span className="ml-2 text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">{TIER_LABEL[r.tier]}</span></p>
+                                                <p className="text-slate-800">{exampleText(r.fn)}</p>
+                                                <p className="text-xs text-slate-600">{r.sources.map(compName).join('・')}の伸びしろに対応</p>
+                                                {ex && <RefLine refs={ex.refs} />}
+                                                {FUNCTIONS[r.fn].caution && <p className="text-xs text-amber-900">{CAUTION_TEXT}</p>}
+                                            </li>
+                                        );
+                                    })}
+                                </ol>
+                            )}
+                        </section>
+
+                        <section>
+                            <h3 className="text-base font-bold text-slate-800 mb-1">実施計画</h3>
+                            <table data-testid="plan-table" className="w-full text-sm border-collapse">
+                                <thead>
+                                    <tr className="bg-slate-50 text-left">
+                                        <th className="border border-slate-300 p-1.5">介入</th>
+                                        <th className="border border-slate-300 p-1.5">具体的な内容</th>
+                                        <th className="border border-slate-300 p-1.5">担当者</th>
+                                        <th className="border border-slate-300 p-1.5">期限</th>
+                                        <th className="border border-slate-300 p-1.5">評価指標</th>
+                                        <th className="border border-slate-300 p-1.5 no-print"></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {plan.length === 0 && (
+                                        <tr><td colSpan="6" className="border border-slate-300 p-2 text-slate-500">計画の行がありません。</td></tr>
+                                    )}
+                                    {plan.map((r, i) => (
+                                        <tr key={i} data-testid={'plan-row-' + i} className="align-top">
+                                            <td className="border border-slate-300 p-1.5 font-semibold">{fnName(r.fn)}</td>
+                                            <td className="border border-slate-300 p-1"><textarea aria-label={'具体的な内容 ' + (i + 1)} rows="3" value={r.action} onChange={e => setRow(i, 'action', e.target.value)} className={cellCls} /></td>
+                                            <td className="border border-slate-300 p-1"><input aria-label={'担当者 ' + (i + 1)} value={r.owner} onChange={e => setRow(i, 'owner', e.target.value)} className={cellCls} /></td>
+                                            <td className="border border-slate-300 p-1"><input aria-label={'期限 ' + (i + 1)} type="date" value={r.due} onChange={e => setRow(i, 'due', e.target.value)} className={cellCls} /></td>
+                                            <td className="border border-slate-300 p-1"><textarea aria-label={'評価指標 ' + (i + 1)} rows="3" value={r.metric} placeholder={METRIC_PLACEHOLDER} onChange={e => setRow(i, 'metric', e.target.value)} className={cellCls} /></td>
+                                            <td className="border border-slate-300 p-1 no-print"><button type="button" aria-label={'行を削除 ' + (i + 1)} onClick={() => delRow(i)} className="text-rose-700 hover:bg-rose-50 rounded px-2 py-1 text-xs">削除</button></td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                            <div className="no-print flex flex-wrap items-center gap-2 mt-2">
+                                <label htmlFor="plan-add-fn" className="text-sm text-slate-700">行を追加</label>
+                                <select id="plan-add-fn" value={addFn} onChange={e => setAddFn(e.target.value)} className="p-2 border border-slate-300 rounded-lg bg-white text-sm">
+                                    <option value="">介入を選択</option>
+                                    {list.map(r => <option key={r.fn} value={r.fn}>{FUNCTIONS[r.fn].name}</option>)}
+                                </select>
+                                <button type="button" onClick={addRow} disabled={!addFn} className="px-3 py-2 border border-teal-600 text-teal-700 rounded-lg text-sm hover:bg-teal-50 disabled:opacity-40">追加</button>
+                            </div>
+                        </section>
+
+                        <section>
+                            <label htmlFor="f-reassess" className="text-sm font-semibold text-slate-800">再評価予定日</label>
+                            <div className="flex items-center gap-2 mt-1">
+                                <input id="f-reassess" type="date" value={a.reassessDate || ''} onChange={e => update({ reassessDate: e.target.value })} className="p-2 border border-slate-300 rounded-lg bg-white text-sm" />
+                                <span className="text-xs text-slate-500 no-print">目安：3か月後</span>
+                            </div>
+                        </section>
+
+                        <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{DISCLAIMER}</p>
+                    </div>
                 </div>
             );
         };
@@ -666,7 +804,7 @@
                                     : step === 2 ? <DiagnosisStep key={current.id} a={current} update={update} />
                                     : step === 3 ? <ResultsStep a={current} />
                                     : step === 4 ? <PriorityStep a={current} update={update} />
-                                    : <PlaceholderStep step={step} />}
+                                    : <PlanStep key={current.id} a={current} update={update} onExport={exportCurrent} />}
                                 <div className="max-w-3xl mx-auto flex justify-between mt-6 no-print">
                                     <button onClick={() => setStep(Math.max(1, step - 1))} disabled={step === 1}
                                         className="flex items-center gap-2 px-5 py-2.5 border border-slate-300 text-slate-700 rounded-xl hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
