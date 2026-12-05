@@ -102,3 +102,12 @@ test('dept presets and disclaimer', () => {
   assert.ok(D.DEPT_PRESETS.includes('ICU/HCU'));
   assert.strictEqual(D.DISCLAIMER, 'この質問は文献を参考に作成した振り返り用であり、検証済みの尺度ではありません');
 });
+
+test('only hand_hygiene and antimicrobial themes carry refs (whitelist)', () => {
+  const allowed = ['hand_hygiene', 'antimicrobial'];
+  D.THEMES.forEach(t => {
+    const n = FN_IDS.reduce((acc, fn) => acc + t.examples[fn].refs.length, 0);
+    if (allowed.includes(t.id)) assert.ok(n > 0, t.id + ' should have refs');
+    else assert.strictEqual(n, 0, t.id + ' should have no refs');
+  });
+});
