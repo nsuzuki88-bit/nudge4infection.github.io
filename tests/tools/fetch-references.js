@@ -66,10 +66,14 @@ function jatsToHtml(xmlText, meta) {
   const front = q(doc, 'front');
   const title = inline(q(front, 'article-title'));
   const authors = [];
-  front.querySelectorAll('contrib[contrib-type="author"]').forEach((c) => {
+  let contribs = front.querySelectorAll('contrib[contrib-type="author"]');
+  if (!contribs.length) contribs = front.querySelectorAll('contrib-group[content-type="author"] contrib, contrib');
+  contribs.forEach((c) => {
     const sn = q(c, 'surname'), gn = q(c, 'given-names');
     if (sn) authors.push(esc((gn ? gn.textContent + ' ' : '') + sn.textContent));
+    else { const sm = q(c, 'string-name'); if (sm) authors.push(esc(sm.textContent.replace(/\s+/g, ' ').trim())); }
   });
+  if (!authors.length) throw new Error('no authors found in JATS XML');
   const abs = q(front, 'abstract');
   const lic = q(front, 'permissions license');
   const body = q(doc, 'body');
@@ -101,7 +105,10 @@ const CSS = 'body{font-family:"Noto Serif CJK JP","Noto Sans CJK JP",serif;font-
     const pmcid = TARGETS[id];
     const xml = curl('https://www.ebi.ac.uk/europepmc/webservices/rest/' + pmcid + '/fullTextXML');
     const refs = require('../../bcw-data.js').REFERENCES[id];
-    const lic = /by\/4\.0/.test(xml) ? 'CC BY 4.0' : /by\/2\.0/.test(xml) ? 'CC BY 2.0' : 'CC BY';
+    const pm = xml.match(/<permissions>[\s\S]*?<\/permissions>/);
+    const lm = pm && pm[0].match(/creativecommons\.org\/licenses\/([a-z-]+)\/(\d\.\d)/);
+    if (!lm) throw new Error(id + ': <permissions><license> does not reference creativecommons.org; refusing to build PDF');
+    const lic = 'CC ' + lm[1].toUpperCase() + ' ' + lm[2];
     const page = await browser.newPage();
     const html = await page.evaluate(`(${jatsToHtml.toString()})(${JSON.stringify(xml)}, ${JSON.stringify({ citation: refs.citation, doi: refs.doi, pmcid, license: lic })})`);
     await page.setContent('<html><head><meta charset="utf-8"><style>' + CSS + '</style></head><body>' + html + '</body></html>');
