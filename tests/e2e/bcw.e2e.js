@@ -261,6 +261,16 @@ test('APEASE choices are plain questions with worded answers (cost: ◎ = little
   assert.deepStrictEqual(errors, []);
 });
 
+test('header links to the Word manual, which exists in the repo', async (page) => {
+  const { errors } = await openApp(page);
+  const link = page.getByTestId('manual-link');
+  assert.ok(await link.isVisible());
+  assert.strictEqual(await link.getAttribute('href'), './manual/bcw-manual.docx');
+  const file = require('path').join(__dirname, '..', '..', 'manual', 'bcw-manual.docx');
+  assert.ok(require('fs').statSync(file).size > 10000);
+  assert.deepStrictEqual(errors, []);
+});
+
 const cardOrder = async (page) => page.locator('[data-testid^="card-"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid').slice(5)));
 
 test('only top 5 candidates are rated; others listed as その他の候補', async (page) => {
