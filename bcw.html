@@ -1,0 +1,1093 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nudge4Infection BCW×COM-B</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/babel-standalone@6/babel.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', 'Hiragino Kaku Gothic ProN', 'Yu Gothic', Meiryo, sans-serif;
+            background-color: #f8fafc;
+            color: #1e293b;
+        }
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f5f9; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+        @page { size: A4 portrait; margin: 12mm; }
+        @media print {
+            body * { visibility: hidden; }
+            #printable-area, #printable-area * { visibility: visible; }
+            #printable-area {
+                position: absolute; left: 0; top: 0; width: 100%;
+                background: white; padding: 0; margin: 0;
+            }
+            .no-print { display: none !important; }
+            .print-only { display: block !important; }
+            #printable-area.compare-print .overflow-x-auto { overflow: visible !important; }
+            #printable-area.compare-print table { font-size: 9px; }
+        }
+        .print-only { display: none; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script src="bcw-data.js"></script>
+    <script src="bcw-logic.js"></script>
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+        const { THEMES, DEPT_PRESETS, DISCLAIMER, QUESTIONS, COMPONENTS } = window.BCW_DATA;
+        const BCW = window.BCW;
+
+        const STORAGE_KEY = 'n4i_bcw_library_v1';
+        const STEP_LABELS = ['1 設定', '2 COM-B診断', '3 診断結果', '4 介入の優先順位', '5 実施計画・出力'];
+        const DIRTY_TEXT = '未保存の変更があります。ファイルに保存してください';
+        const STORAGE_BLOCKED_TEXT = 'この端末では自動保存できません。ファイルに保存してください';
+
+        /* ============ Storage（例外は内部で捕捉） ============ */
+        const CORRUPT_KEY = STORAGE_KEY + '_corrupt';
+        const storageLoad = () => {
+            let raw = null;
+            try {
+                raw = localStorage.getItem(STORAGE_KEY);
+                if (!raw) return [];
+                // 型の合わない要素も BCW.normalizeLibrary で整え、再読み込みで画面が真っ白にならないようにする
+                return BCW.normalizeLibrary(JSON.parse(raw));
+            } catch (e) {
+                // 壊れた生データは上書きされる前に退避しておく（手作業で復旧できるように）
+                try { if (raw) localStorage.setItem(CORRUPT_KEY, raw); } catch (e2) { /* 退避できなくても起動は続ける */ }
+                return [];
+            }
+        };
+        const storageSave = (lib) => {
+            try { localStorage.setItem(STORAGE_KEY, JSON.stringify(lib)); return true; }
+            catch (e) { return false; }
+        };
+        const storageProbe = () => {
+            try {
+                localStorage.setItem('n4i_bcw_probe', '1');
+                localStorage.removeItem('n4i_bcw_probe');
+                return true;
+            } catch (e) { return false; }
+        };
+
+        const downloadText = (text, filename, type) => {
+            const blob = new Blob([text], { type: type });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url; a.download = filename;
+            document.body.appendChild(a); a.click(); document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        };
+        const downloadJSON = (data, filename) => downloadText(JSON.stringify(data, null, 2), filename, 'application/json');
+        const readFileText = (file) => new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onload = (ev) => resolve(String(ev.target.result));
+            reader.onerror = () => resolve(null);
+            reader.readAsText(file);
+        });
+
+        /* ============ Icons ============ */
+        const Icon = (path) => ({ className = "w-5 h-5" }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{path}</svg>
+        );
+        const IconClipboard = Icon(<React.Fragment><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect width="8" height="4" x="8" y="2" rx="1"/></React.Fragment>);
+        const IconSave = Icon(<React.Fragment><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></React.Fragment>);
+        const IconUpload = Icon(<React.Fragment><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></React.Fragment>);
+        const IconArrowRight = Icon(<React.Fragment><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></React.Fragment>);
+        const IconArrowLeft = Icon(<React.Fragment><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></React.Fragment>);
+        const IconPlus = Icon(<React.Fragment><path d="M5 12h14"/><path d="M12 5v14"/></React.Fragment>);
+        const IconCheck = Icon(<polyline points="20 6 9 17 4 12"/>);
+        const IconTrash = Icon(<React.Fragment><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></React.Fragment>);
+        const IconInfo = Icon(<React.Fragment><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></React.Fragment>);
+        const IconList = Icon(<React.Fragment><line x1="8" x2="21" y1="6" y2="6"/><line x1="8" x2="21" y1="12" y2="12"/><line x1="8" x2="21" y1="18" y2="18"/><line x1="3" x2="3.01" y1="6" y2="6"/><line x1="3" x2="3.01" y1="12" y2="12"/><line x1="3" x2="3.01" y1="18" y2="18"/></React.Fragment>);
+        const IconAlert = Icon(<React.Fragment><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></React.Fragment>);
+
+        const inputCls = "w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 outline-none bg-white";
+
+        /* ============ ライブラリ ============ */
+        const LibraryView = ({ list, onCreate, onOpen, onDelete, onImport, importError }) => {
+            const fileRef = useRef(null);
+            return (
+                <div className="max-w-4xl mx-auto space-y-6">
+                    <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-100">
+                        <h2 className="text-2xl font-bold text-slate-800 mb-2">診断ライブラリ</h2>
+                        <p className="text-sm text-slate-500 mb-6">
+                            1つの診断は「1部署 × 1つの行動」です。COM-Bで障壁を整理し、行動変容ホイール（BCW）から介入の候補を選びます。患者さんの情報は入力しないでください。
+                        </p>
+                        <div className="flex flex-wrap justify-end gap-3">
+                            <button onClick={() => fileRef.current.click()} className="flex items-center gap-2 px-4 py-2.5 border border-slate-300 text-slate-700 rounded-xl hover:bg-slate-50 font-medium transition-colors">
+                                <IconUpload className="w-4 h-4" /> ファイルを読み込む
+                            </button>
+                            <input type="file" ref={fileRef} className="hidden" accept=".json,application/json" onChange={onImport} />
+                            <button onClick={onCreate} className="flex items-center gap-2 bg-teal-700 text-white px-6 py-2.5 rounded-xl font-bold hover:bg-teal-800 transition-colors shadow-md shadow-teal-200">
+                                <IconPlus className="w-4 h-4" /> 新規作成
+                            </button>
+                        </div>
+                        {importError && (
+                            <p role="alert" className="mt-4 text-sm text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">{importError}</p>
+                        )}
+                    </div>
+
+                    <div>
+                        <h3 className="text-lg font-bold text-slate-800 mb-3">保存済みの診断（{list.length}件）</h3>
+                        {list.length === 0 ? (
+                            <div className="text-center p-8 text-slate-400 text-sm border-2 border-dashed border-slate-200 rounded-2xl bg-white">
+                                まだ診断がありません。「新規作成」から始めてください。
+                            </div>
+                        ) : (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                {list.map(a => (
+                                    <div key={a.id} className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm hover:shadow-md transition-shadow flex flex-col">
+                                        <div className="flex-1">
+                                            <div className="text-xs text-teal-700 bg-teal-50 inline-block px-2 py-0.5 rounded-full font-semibold mb-2">{a.dept || '（部署未入力）'}</div>
+                                            <h4 className="font-bold text-slate-800 mb-1 leading-snug">{a.theme || '（項目未入力）'}</h4>
+                                            <p className="text-xs text-slate-400">評価日: {a.date}</p>
+                                            <p className="text-xs text-slate-400">更新: {a.updatedAt ? new Date(a.updatedAt).toLocaleString('ja-JP') : ''}</p>
+                                        </div>
+                                        <div className="flex justify-between items-center mt-4 pt-3 border-t border-slate-100">
+                                            <button onClick={() => onDelete(a.id)} className="text-rose-600 hover:bg-rose-50 p-2 rounded-lg text-xs font-medium flex items-center gap-1 transition-colors"><IconTrash className="w-4 h-4" /> 削除</button>
+                                            <button onClick={() => onOpen(a)} className="bg-slate-800 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-slate-900 transition-colors flex items-center gap-1">開く <IconArrowRight className="w-3.5 h-3.5" /></button>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+
+        /* ============ Step1: 設定 ============ */
+        const FREE = '__free__';
+        const TARGET_REPLACE_CONFIRM = '入力済みの「誰が・いつどこで・何を」を、選んだ項目の例文で置き換えますか？（キャンセルすると項目名だけを変更し、入力内容は残します）';
+        const SetupStep = ({ a, update }) => {
+            const matched = THEMES.find(t => t.name === a.theme);
+            const mode = a.themeMode || (matched ? 'preset' : (a.theme ? 'free' : ''));
+            const sel = mode === 'free' ? FREE : (matched ? matched.id : '');
+
+            const onSelect = (v) => {
+                if (v === FREE) { update({ themeMode: 'free', theme: '', target: { who: '', whenWhere: '', what: '' } }); return; }
+                if (v === '') { update({ themeMode: 'preset', theme: '' }); return; }
+                const t = THEMES.find(x => x.id === v);
+                const cur = a.target || {};
+                const typed = ['who', 'whenWhere', 'what'].some(k => cur[k] && cur[k] !== t.target[k]);
+                if (typed && !window.confirm(TARGET_REPLACE_CONFIRM)) { update({ themeMode: 'preset', theme: t.name }); return; }
+                update({ themeMode: 'preset', theme: t.name, target: { who: t.target.who, whenWhere: t.target.whenWhere, what: t.target.what } });
+            };
+            const setTarget = (k, v) => update({ target: { ...a.target, [k]: v } });
+            const t = a.target;
+
+            return (
+                <div data-testid="step-panel-1" className="max-w-3xl mx-auto bg-white p-8 rounded-2xl shadow-sm border border-slate-100 space-y-6">
+                    <h2 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
+                        <span className="bg-teal-100 text-teal-700 w-8 h-8 rounded-full flex items-center justify-center text-sm">1</span>
+                        設定
+                    </h2>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label htmlFor="f-dept" className="block text-sm font-semibold text-slate-700 mb-2">部署名</label>
+                            <input id="f-dept" list="dept-presets" value={a.dept} onChange={e => update({ dept: e.target.value })} placeholder="選択または自由に入力" className={inputCls} />
+                            <datalist id="dept-presets">{DEPT_PRESETS.map(d => <option key={d} value={d} />)}</datalist>
+                        </div>
+                        <div>
+                            <label htmlFor="f-date" className="block text-sm font-semibold text-slate-700 mb-2">評価日</label>
+                            <input id="f-date" type="date" value={a.date} onChange={e => update({ date: e.target.value })} className={inputCls} />
+                        </div>
+                        <div className="md:col-span-2">
+                            <label htmlFor="f-author" className="block text-sm font-semibold text-slate-700 mb-2">記入者（任意）</label>
+                            <input id="f-author" value={a.author} onChange={e => update({ author: e.target.value })} placeholder="役割のみでも構いません（例：リンクナース）" className={inputCls} />
+                        </div>
+                    </div>
+
+                    <div>
+                        <label htmlFor="f-theme" className="block text-sm font-semibold text-slate-700 mb-2">対象項目</label>
+                        <select id="f-theme" value={sel} onChange={e => onSelect(e.target.value)} className={inputCls}>
+                            <option value="">選択してください</option>
+                            {THEMES.map(th => <option key={th.id} value={th.id}>{th.name}</option>)}
+                            <option value={FREE}>自由入力</option>
+                        </select>
+                        {sel === FREE && (
+                            <div className="mt-3">
+                                <label htmlFor="f-theme-free" className="block text-sm font-semibold text-slate-700 mb-2">項目名（自由入力）</label>
+                                <input id="f-theme-free" value={a.theme} onChange={e => update({ theme: e.target.value })} placeholder="例：吸引時の防護具の使用" className={inputCls} />
+                            </div>
+                        )}
+                        <p className="text-xs text-slate-500 mt-2">1つの診断では1つの行動を扱います。複数の行動を扱う場合は診断を分けてください。</p>
+                    </div>
+
+                    <div className="rounded-xl border border-teal-100 bg-teal-50/40 p-5 space-y-4">
+                        <div>
+                            <h3 className="font-bold text-slate-800">ターゲット行動の明確化</h3>
+                            <p className="text-xs text-slate-500">誰が・いつ・どこで・何をするかを短く書きます。項目を選ぶと例文が入ります。現場に合わせて書き換えてください。</p>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            <div>
+                                <label htmlFor="f-who" className="block text-sm font-semibold text-slate-700 mb-2">誰が</label>
+                                <input id="f-who" value={t.who} onChange={e => setTarget('who', e.target.value)} className={inputCls} />
+                            </div>
+                            <div>
+                                <label htmlFor="f-when" className="block text-sm font-semibold text-slate-700 mb-2">いつ・どこで</label>
+                                <input id="f-when" value={t.whenWhere} onChange={e => setTarget('whenWhere', e.target.value)} className={inputCls} />
+                            </div>
+                            <div>
+                                <label htmlFor="f-what" className="block text-sm font-semibold text-slate-700 mb-2">何を</label>
+                                <input id="f-what" value={t.what} onChange={e => setTarget('what', e.target.value)} className={inputCls} />
+                            </div>
+                        </div>
+                        {(t.who || t.whenWhere || t.what) && (
+                            <p className="text-sm text-slate-700 bg-white border border-slate-200 rounded-lg px-3 py-2">
+                                {t.who}が、{t.whenWhere}、{t.what}を行う
+                            </p>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+
+        /* ============ 共通：判定の表示 ============ */
+        const CLASS_LABEL = { focus: '重点課題', watch: '要注意', strength: '強み', unknown: '判定不能' };
+        const CLASS_STYLE = {
+            focus: { badge: 'bg-rose-100 text-rose-800', bar: '#e11d48' },
+            watch: { badge: 'bg-amber-100 text-amber-800', bar: '#d97706' },
+            strength: { badge: 'bg-teal-100 text-teal-800', bar: '#0f766e' },
+            unknown: { badge: 'bg-slate-100 text-slate-600', bar: '#94a3b8' }
+        };
+        const behaviourWord = (a) => (a.target && a.target.what) || a.theme || 'この行動';
+
+        /* ============ レーダー図（SVG） ============ */
+        const RadarChart = ({ scores }) => {
+            const cx = 180, cy = 170, R = 100, n = COMPONENTS.length;
+            const ang = (i) => -Math.PI / 2 + (2 * Math.PI * i) / n;
+            const pt = (i, v) => [cx + R * (v / 100) * Math.cos(ang(i)), cy + R * (v / 100) * Math.sin(ang(i))];
+            const num = (v) => typeof v === 'number' && isFinite(v);
+            const poly = COMPONENTS.map((c, i) => num(scores[c.id]) ? pt(i, scores[c.id]).map(x => x.toFixed(1)).join(',') : null).filter(Boolean).join(' ');
+            const ringPts = (v) => COMPONENTS.map((c, i) => pt(i, v).map(x => x.toFixed(1)).join(',')).join(' ');
+            return (
+                <svg data-testid="radar" viewBox="0 0 360 340" className="w-full max-w-md mx-auto" role="img" aria-label="COM-B 6要素のレーダー図">
+                    {[25, 50, 75, 100].map(v => (
+                        <circle key={v} data-testid="radar-ring" cx={cx} cy={cy} r={R * v / 100} fill="none" stroke="#cbd5e1" strokeWidth="1" strokeDasharray={v === 50 ? '4 3' : undefined} />
+                    ))}
+                    <circle data-testid="radar-ring" cx={cx} cy={cy} r="1.5" fill="#94a3b8" />
+                    <polygon points={ringPts(100)} fill="none" stroke="#e2e8f0" strokeWidth="1" />
+                    {[0, 25, 50, 75, 100].map(v => (
+                        <text key={v} x={cx + 3} y={cy - R * v / 100 - 2} fontSize="8" fill="#94a3b8">{v}</text>
+                    ))}
+                    {COMPONENTS.map((c, i) => {
+                        const [x, y] = pt(i, 100);
+                        const [lx, ly] = pt(i, 128);
+                        const anchor = Math.abs(lx - cx) < 8 ? 'middle' : (lx > cx ? 'start' : 'end');
+                        const unknown = !num(scores[c.id]);
+                        return (
+                            <g key={c.id} data-testid="radar-axis">
+                                <line x1={cx} y1={cy} x2={x} y2={y} stroke="#cbd5e1" strokeWidth="1" />
+                                <text x={lx} y={ly} textAnchor={anchor} fontSize="12" fontWeight="600" fill="#334155">
+                                    {c.name}
+                                    <tspan x={lx} dy="14" fontSize="10" fontWeight="500" fill={unknown ? '#64748b' : '#0f766e'}>
+                                        {unknown ? '判定不能' : Math.round(scores[c.id]) + '点'}
+                                    </tspan>
+                                </text>
+                            </g>
+                        );
+                    })}
+                    <polygon points={poly} fill="#14b8a6" fillOpacity="0.25" stroke="#0f766e" strokeWidth="2" strokeLinejoin="round" />
+                    {COMPONENTS.map((c, i) => {
+                        if (!num(scores[c.id])) return null;
+                        const [x, y] = pt(i, scores[c.id]);
+                        return <circle key={c.id} cx={x} cy={y} r="3.5" fill="#0f766e" />;
+                    })}
+                </svg>
+            );
+        };
+
+        /* ============ Step2: COM-B 診断 ============ */
+        const ANSWER_OPTIONS = [
+            [1, '全くそう思わない'], [2, 'あまりそう思わない'], [3, 'どちらともいえない'], [4, 'ややそう思う'], [5, 'とてもそう思う']
+        ];
+        const DiagnosisStep = ({ a, update }) => {
+            const word = behaviourWord(a);
+            const setAnswer = (qid, v) => update({ answers: { ...a.answers, [qid]: v } });
+            const setNote = (cid, v) => update({ notes: { ...a.notes, [cid]: v } });
+            const answered = QUESTIONS.filter(q => a.answers[q.id] !== undefined).length;
+            return (
+                <div data-testid="step-panel-2" className="max-w-3xl mx-auto space-y-6">
+                    <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-100 space-y-3">
+                        <h2 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
+                            <span className="bg-teal-100 text-teal-700 w-8 h-8 rounded-full flex items-center justify-center text-sm">2</span>
+                            COM-B 診断
+                        </h2>
+                        <p className="text-sm text-slate-600">対象の行動：<span className="font-bold text-slate-800">{word}</span></p>
+                        <p className="text-sm text-slate-500">部署の今の状態に近いものを選んでください。判断できないときは「わからない」で構いません（回答済み {answered}/{QUESTIONS.length}）。</p>
+                        <p data-testid="disclaimer" className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{DISCLAIMER}</p>
+                    </div>
+                    {COMPONENTS.map(c => (
+                        <section key={c.id} data-testid={'comp-' + c.id} className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 space-y-4">
+                            <div>
+                                <h3 className="text-lg font-bold text-slate-800">{c.name}</h3>
+                                <p className="text-xs text-slate-500">{c.plain}</p>
+                            </div>
+                            {QUESTIONS.filter(q => q.comp === c.id).map(q => {
+                                const v = a.answers[q.id];
+                                return (
+                                    <div key={q.id} data-testid={'q-' + q.id} role="group" aria-label={q.text.replace(/\{行動\}/g, word)} className="space-y-2">
+                                        <p className="text-sm font-medium text-slate-800">{q.text.replace(/\{行動\}/g, word)}</p>
+                                        <div className="flex flex-wrap gap-2">
+                                            {ANSWER_OPTIONS.map(o => (
+                                                <button key={o[0]} type="button" aria-pressed={v === o[0]} onClick={() => setAnswer(q.id, o[0])}
+                                                    className={`px-3 py-2 rounded-lg border text-xs sm:text-sm transition-colors ${v === o[0] ? 'bg-teal-700 text-white border-teal-700 font-bold' : 'bg-white text-slate-700 border-slate-300 hover:bg-teal-50'}`}>
+                                                    <span className="font-bold mr-1">{o[0]}</span>{o[1]}
+                                                </button>
+                                            ))}
+                                            <button type="button" aria-pressed={v === null} onClick={() => setAnswer(q.id, null)}
+                                                className={`px-3 py-2 rounded-lg border text-xs sm:text-sm transition-colors ${v === null ? 'bg-slate-600 text-white border-slate-600 font-bold' : 'bg-white text-slate-500 border-slate-300 border-dashed hover:bg-slate-50'}`}>
+                                                わからない
+                                            </button>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                            <div>
+                                <label htmlFor={'note-' + c.id} className="block text-xs font-semibold text-slate-600 mb-1">現場の声・気づき（任意）</label>
+                                <textarea id={'note-' + c.id} rows="2" value={a.notes[c.id] || ''} onChange={e => setNote(c.id, e.target.value)}
+                                    placeholder="個人や患者さんが特定される情報は書かないでください" className={inputCls} />
+                            </div>
+                        </section>
+                    ))}
+                </div>
+            );
+        };
+
+        /* ============ Step3: 診断結果 ============ */
+        const ResultsStep = ({ a }) => {
+            const scores = BCW.componentScores(a.answers);
+            const anyScore = COMPONENTS.some(c => typeof scores[c.id] === 'number');
+            return (
+                <div data-testid="step-panel-3" className="max-w-3xl mx-auto space-y-6">
+                    <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-100 space-y-2">
+                        <h2 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
+                            <span className="bg-teal-100 text-teal-700 w-8 h-8 rounded-full flex items-center justify-center text-sm">3</span>
+                            診断結果
+                        </h2>
+                        <p className="text-sm text-slate-600">{a.dept || '（部署未入力）'} ／ {a.theme || '（項目未入力）'}</p>
+                        <p className="text-sm text-slate-500">部署の良し悪しを決めるものではなく、どこに伸びしろがあるかを見つけるための整理です。50点未満を「重点課題」、50〜74点を「要注意」、75点以上を「強み」と表示します。</p>
+                        <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{DISCLAIMER}</p>
+                    </div>
+                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                        <RadarChart scores={scores} />
+                        {!anyScore && (
+                            <p className="text-center text-sm text-slate-500 mt-2">回答がまだありません。ステップ2で回答すると表示されます。</p>
+                        )}
+                    </div>
+                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 space-y-4">
+                        {COMPONENTS.map(c => {
+                            const sc = scores[c.id];
+                            const cls = BCW.classify(sc);
+                            const st = CLASS_STYLE[cls];
+                            const has = typeof sc === 'number';
+                            return (
+                                <div key={c.id} data-testid={'result-' + c.id} className="space-y-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="font-bold text-slate-800 text-sm">{c.name}</span>
+                                        <span className="flex items-center gap-2">
+                                            <span className="text-xs text-slate-500">{has ? Math.round(sc) + '点' : '―'}</span>
+                                            <span data-testid={'class-' + c.id} className={`text-xs font-bold px-2 py-0.5 rounded-full ${st.badge}`}>{CLASS_LABEL[cls]}</span>
+                                        </span>
+                                    </div>
+                                    <div className="h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                                        <div style={{ width: (has ? Math.max(0, Math.min(100, sc)) : 0) + '%', backgroundColor: st.bar }} className="h-full rounded-full" />
+                                    </div>
+                                    {a.notes[c.id] && (
+                                        <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 whitespace-pre-wrap">現場の声：{a.notes[c.id]}</p>
+                                    )}
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            );
+        };
+
+        /* ============ Step4: APEASE 評価と介入の優先順位 ============ */
+        const APEASE_CRITERIA = [
+            ['P', '実施のしやすさ'], ['A', '費用・手間'], ['Ac', 'スタッフの受け入れやすさ'],
+            ['S', '安全性・副作用のなさ'], ['E', '公平性（夜勤・非常勤も含め全員に届くか）']
+        ];
+        const APEASE_LEVELS = [[2, '◎', '良い'], [1, '○', '普通'], [0, '△', '課題あり']];
+        const TIER_LABEL = { top: '最優先', next: '次に取り組む', consider: '検討' };
+        const TIER_STYLE = { top: 'bg-teal-600 text-white', next: 'bg-teal-100 text-teal-800', consider: 'bg-slate-100 text-slate-600' };
+        const CAUTION_TEXT = '単独で用いず、他の介入と組み合わせてください';
+        const NO_EVIDENCE_TEXT = 'この組み合わせを直接検証した研究は限られます';
+
+        const RefLine = ({ refs }) => {
+            const R = window.BCW_DATA.REFERENCES;
+            const valid = (refs || []).filter(id => R[id]);
+            if (!valid.length) return <p className="text-xs text-slate-500">{NO_EVIDENCE_TEXT}</p>;
+            return (
+                <p className="text-xs text-slate-500">
+                    出典：
+                    {valid.map((id, i) => {
+                        const r = R[id];
+                        return (
+                            <span key={id}>
+                                {i > 0 ? '、' : ''}{r.short}
+                                {r.doi ? <span>（<a href={'https://doi.org/' + r.doi} target="_blank" rel="noopener noreferrer" className="text-teal-700 underline">DOI</a>）</span> : null}
+                            </span>
+                        );
+                    })}
+                </p>
+            );
+        };
+
+        /* ④と⑤で共有する優先順位の計算 */
+        const derivePriority = (a) => {
+            const FUNCTIONS = window.BCW_DATA.FUNCTIONS;
+            const scores = BCW.componentScores(a.answers);
+            const none = COMPONENTS.every(c => typeof scores[c.id] !== 'number');
+            const needs = BCW.needScores(scores);
+            const hasCandidates = Object.keys(needs).length > 0;
+            const apease = a.apease || {};
+            const theme = THEMES.find(t => t.name === a.theme);
+            const list = hasCandidates ? BCW.prioritize(needs, apease, scores) : [];
+            const exampleOf = (fn) => (theme && theme.examples ? theme.examples[fn] : null);
+            const exampleText = (fn) => { const e = exampleOf(fn); return e ? e.text : FUNCTIONS[fn].plain; };
+            const compName = (id) => COMPONENTS.find(c => c.id === id).name;
+            return { FUNCTIONS, scores, none, needs, hasCandidates, apease, list, exampleOf, exampleText, compName };
+        };
+
+        const PriorityStep = ({ a, update }) => {
+            const { FUNCTIONS, scores, none, needs, hasCandidates, apease, list, exampleOf, exampleText, compName } = derivePriority(a);
+            const rated = list.filter(r => r.rated);
+            const others = list.filter(r => !r.rated);
+            const fixed = BCW.topCandidates(needs, 5);
+            const setRating = (fn, key, v) => update({ apease: { ...apease, [fn]: { ...(apease[fn] || {}), [key]: v } } });
+
+            return (
+                <div data-testid="step-panel-4" className="max-w-3xl mx-auto bg-white p-8 rounded-2xl shadow-sm border border-slate-100">
+                    <h2 className="text-2xl font-bold text-slate-800 mb-2">{STEP_LABELS[3]}</h2>
+                    {none && <p role="alert" className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">判定に必要な回答が不足しています。ステップ2で回答してください。</p>}
+                    {!none && !hasCandidates && (
+                        <p data-testid="no-candidates" className="text-sm text-teal-900 bg-teal-50 border border-teal-200 rounded-lg px-3 py-2">現状の強みを維持しましょう。伸びしろのある要素がないため、新たに取り組む介入の候補はありません。{COMPONENTS.some(c => typeof scores[c.id] !== 'number') && <span data-testid="partial-note" className="block mt-1">一部の要素は未回答のため判定していません</span>}</p>
+                    )}
+                    {hasCandidates && (
+                        <div>
+                            <p className="text-sm text-slate-600 mb-1">診断結果で伸びしろのある要素に対応する介入のうち、必要度の高い上位5つを、部署の事情（APEASE）で評価します。各項目を ◎（良い）／○（普通）／△（課題あり）で選んでください。未入力は ○ として扱います。</p>
+                            <p className="text-xs text-slate-500 mb-4">優先度 ＝ 必要度 × APEASE係数。上位2つが「最優先」、次の2つが「次に取り組む」、残りが「検討」です。</p>
+                            <h3 className="text-lg font-bold text-slate-800 mb-2">A. APEASE評価（必要度の高い順）</h3>
+                            <ol data-testid="rating-list" className="space-y-4 mb-8">
+                                {fixed.map(fn => {
+                                    const f = FUNCTIONS[fn];
+                                    const mine = apease[fn] || {};
+                                    return (
+                                        <li key={fn} data-testid={'rate-card-' + fn} className="border border-slate-200 rounded-xl p-4 bg-white">
+                                            <h4 className="text-base font-bold text-slate-800 mb-1">{f.name}</h4>
+                                            <p data-testid={'rate-example-' + fn} className="text-sm text-slate-800 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 mb-2">{exampleText(fn)}</p>
+                                            <div className="space-y-1">
+                                                {APEASE_CRITERIA.map(([key, label]) => (
+                                                    <div key={key} className="flex flex-wrap items-center gap-2">
+                                                        <span className="text-sm text-slate-700 flex-1 min-w-[10rem]">{label}</span>
+                                                        <div className="flex gap-1" role="group" aria-label={f.name + ' ' + label}>
+                                                            {APEASE_LEVELS.map(([v, mark, word]) => (
+                                                                <button key={v} type="button" data-testid={'rate-' + fn + '-' + key + '-' + v} aria-pressed={mine[key] === v} aria-label={label + '：' + mark + word}
+                                                                    onClick={() => setRating(fn, key, v)}
+                                                                    className={'w-10 py-1 rounded-lg border text-sm font-semibold ' + (mine[key] === v ? 'bg-teal-600 text-white border-teal-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50')}>{mark}</button>
+                                                            ))}
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </li>
+                                    );
+                                })}
+                            </ol>
+                            <h3 className="text-lg font-bold text-slate-800 mb-2">B. 優先順位（結果）</h3>
+                            <ol data-testid="result-list" className="space-y-4">
+                                {rated.map((r, idx) => {
+                                    const f = FUNCTIONS[r.fn];
+                                    const ex = exampleOf(r.fn);
+                                    return (
+                                        <li key={r.fn} data-testid={'card-' + r.fn} className="border border-slate-200 rounded-xl p-4 bg-white">
+                                            <div className="flex flex-wrap items-center gap-2 mb-1">
+                                                <span className="text-sm font-bold text-slate-500">{idx + 1}.</span>
+                                                <h4 className="text-lg font-bold text-slate-800">{f.name}</h4>
+                                                <span data-testid={'tier-' + r.fn} className={'text-xs font-semibold px-2 py-0.5 rounded-full ' + TIER_STYLE[r.tier]}>{TIER_LABEL[r.tier]}</span>
+                                                <span className="text-xs text-slate-500 ml-auto">必要度 {r.need.toFixed(2)} × 係数 {r.factor.toFixed(2)} ＝ 優先度 {r.priority.toFixed(2)}</span>
+                                            </div>
+                                            <p data-testid={'plain-' + r.fn} className="text-sm text-slate-700 mb-1">{f.plain}</p>
+                                            <p data-testid={'bcts-' + r.fn} className="text-xs text-slate-500 mb-1">代表的な技法：{f.bcts.join('、')}</p>
+                                            <p data-testid={'rationale-' + r.fn} className="text-sm text-slate-600 mb-2">{r.sources.map(compName).join('・')}の伸びしろに対応</p>
+                                            {ex && (
+                                                <div className="text-sm text-slate-800 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 mb-2">
+                                                    <p data-testid={'example-' + r.fn}>{ex.text}</p>
+                                                    <RefLine refs={ex.refs} />
+                                                </div>
+                                            )}
+                                            {f.caution && <p data-testid={'caution-' + r.fn} role="note" className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">{CAUTION_TEXT}</p>}
+                                        </li>
+                                    );
+                                })}
+                            </ol>
+                            {others.length > 0 && (
+                                <div data-testid="other-candidates" className="mt-6">
+                                    <h3 className="text-base font-bold text-slate-700 mb-2">その他の候補</h3>
+                                    <ul className="space-y-1">
+                                        {others.map(r => (
+                                            <li key={r.fn} className="text-sm text-slate-700"><span className="font-semibold">{FUNCTIONS[r.fn].name}</span>：{FUNCTIONS[r.fn].plain}</li>
+                                        ))}
+                                    </ul>
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        /* ============ Step5: 実施計画・出力 ============ */
+        const METRIC_PLACEHOLDER = '例：直接観察による手指衛生遵守率、消毒剤使用量';
+        const PlanStep = ({ a, update, onExport }) => {
+            const { FUNCTIONS, scores, list, exampleText, exampleOf, compName } = derivePriority(a);
+            const plan = Array.isArray(a.plan) ? a.plan : [];
+            const [addFn, setAddFn] = useState('');
+
+            useEffect(() => {
+                if (plan.length === 0) {
+                    const rows = list.filter(r => r.tier === 'top' && r.rated).map(r => ({ fn: r.fn, action: exampleText(r.fn), owner: '', due: '', metric: '' }));
+                    if (rows.length) update({ plan: rows }, { silent: true });
+                }
+            }, []);
+
+            const setRow = (i, k, v) => update({ plan: plan.map((r, j) => j === i ? { ...r, [k]: v } : r) });
+            const delRow = (i) => update({ plan: plan.filter((r, j) => j !== i) });
+            const addRow = () => {
+                if (!addFn) return;
+                update({ plan: plan.concat([{ fn: addFn, action: exampleText(addFn), owner: '', due: '', metric: '' }]) });
+                setAddFn('');
+            };
+            const fnName = (fn) => (FUNCTIONS[fn] ? FUNCTIONS[fn].name : fn);
+            const t = a.target || {};
+            const prioritized = list.filter(r => r.rated);
+            const cellCls = 'w-full p-1.5 border border-slate-300 rounded bg-white text-sm';
+
+            return (
+                <div data-testid="step-panel-5" className="max-w-3xl mx-auto space-y-4">
+                    <div className="no-print bg-white p-6 rounded-2xl shadow-sm border border-slate-100 space-y-3">
+                        <h2 className="text-2xl font-bold text-slate-800">{STEP_LABELS[4]}</h2>
+                        <p className="text-sm text-slate-600">採用する介入を選び、担当者・期限・評価指標を入力してください。初めて開いたときの最優先の介入が初期値として入っています。</p>
+                        <div className="flex flex-wrap gap-2">
+                            <button type="button" onClick={() => window.print()} className="px-4 py-2 bg-teal-700 text-white rounded-lg font-bold hover:bg-teal-800">印刷 / PDF保存</button>
+                            <button type="button" onClick={onExport} className="px-4 py-2 border border-teal-600 text-teal-700 rounded-lg font-bold hover:bg-teal-50">JSONで書き出し</button>
+                        </div>
+                    </div>
+
+                    <div id="printable-area" data-testid="printable-area" className="bg-white p-8 rounded-2xl shadow-sm border border-slate-100 space-y-6">
+                        <header className="border-b border-slate-300 pb-3">
+                            <h2 className="text-xl font-bold text-slate-800 mb-2">BCW×COM-B 実施計画</h2>
+                            <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm text-slate-700">
+                                <div><dt className="inline font-semibold">部署：</dt><dd className="inline">{a.dept || '（未入力）'}</dd></div>
+                                <div><dt className="inline font-semibold">項目：</dt><dd className="inline">{a.theme || '（未入力）'}</dd></div>
+                                <div><dt className="inline font-semibold">評価日：</dt><dd className="inline">{a.date}</dd></div>
+                                <div><dt className="inline font-semibold">記入者：</dt><dd className="inline">{a.author || '（未記入）'}</dd></div>
+                                <div className="col-span-2"><dt className="inline font-semibold">ターゲット行動：</dt><dd className="inline">{[t.who, t.whenWhere, t.what].filter(Boolean).join(' ／ ') || '（未入力）'}</dd></div>
+                            </dl>
+                        </header>
+
+                        <section>
+                            <h3 className="text-base font-bold text-slate-800 mb-1">COM-B 診断結果</h3>
+                            <RadarChart scores={scores} />
+                            <ul data-testid="print-scores" className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
+                                {COMPONENTS.map(c => {
+                                    const sc = scores[c.id];
+                                    return (
+                                        <li key={c.id} className="flex justify-between border-b border-slate-100 py-0.5">
+                                            <span>{c.name}</span>
+                                            <span>{typeof sc === 'number' ? Math.round(sc) + '点' : '―'}（{CLASS_LABEL[BCW.classify(sc)]}）</span>
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        </section>
+
+                        <section>
+                            <h3 className="text-base font-bold text-slate-800 mb-1">介入の優先順位</h3>
+                            {prioritized.length === 0 ? (
+                                <p className="text-sm text-slate-500">優先順位をつける介入の候補はありません。</p>
+                            ) : (
+                                <ol data-testid="print-priority" className="space-y-2">
+                                    {prioritized.map((r, idx) => {
+                                        const ex = exampleOf(r.fn);
+                                        return (
+                                            <li key={r.fn} className="border border-slate-200 rounded-lg p-2 text-sm" style={{ breakInside: 'avoid' }}>
+                                                <p><span className="font-bold">{idx + 1}. {FUNCTIONS[r.fn].name}</span>
+                                                    <span className="ml-2 text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">{TIER_LABEL[r.tier]}</span></p>
+                                                <p className="text-slate-800">{exampleText(r.fn)}</p>
+                                                <p className="text-xs text-slate-600">{r.sources.map(compName).join('・')}の伸びしろに対応</p>
+                                                {ex && <RefLine refs={ex.refs} />}
+                                                {FUNCTIONS[r.fn].caution && <p className="text-xs text-amber-900">{CAUTION_TEXT}</p>}
+                                            </li>
+                                        );
+                                    })}
+                                </ol>
+                            )}
+                        </section>
+
+                        <section>
+                            <h3 className="text-base font-bold text-slate-800 mb-1">実施計画</h3>
+                            <table data-testid="plan-table" className="w-full text-sm border-collapse">
+                                <thead>
+                                    <tr className="bg-slate-50 text-left">
+                                        <th className="border border-slate-300 p-1.5">介入</th>
+                                        <th className="border border-slate-300 p-1.5">具体的な内容</th>
+                                        <th className="border border-slate-300 p-1.5">担当者</th>
+                                        <th className="border border-slate-300 p-1.5">期限</th>
+                                        <th className="border border-slate-300 p-1.5">評価指標</th>
+                                        <th className="border border-slate-300 p-1.5 no-print"></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {plan.length === 0 && (
+                                        <tr><td colSpan="6" className="border border-slate-300 p-2 text-slate-500">計画の行がありません。</td></tr>
+                                    )}
+                                    {plan.map((r, i) => (
+                                        <tr key={i} data-testid={'plan-row-' + i} className="align-top">
+                                            <td className="border border-slate-300 p-1.5 font-semibold">{fnName(r.fn)}</td>
+                                            <td className="border border-slate-300 p-1"><textarea aria-label={'具体的な内容 ' + (i + 1)} rows="3" value={r.action} onChange={e => setRow(i, 'action', e.target.value)} className={cellCls + ' no-print'} /><div data-testid={'print-action-' + i} className="print-only whitespace-pre-wrap">{r.action}</div></td>
+                                            <td className="border border-slate-300 p-1"><input aria-label={'担当者 ' + (i + 1)} value={r.owner} onChange={e => setRow(i, 'owner', e.target.value)} className={cellCls + ' no-print'} /><div className="print-only whitespace-pre-wrap">{r.owner}</div></td>
+                                            <td className="border border-slate-300 p-1"><input aria-label={'期限 ' + (i + 1)} type="date" value={r.due} onChange={e => setRow(i, 'due', e.target.value)} className={cellCls + ' no-print'} /><div className="print-only">{r.due}</div></td>
+                                            <td className="border border-slate-300 p-1"><textarea aria-label={'評価指標 ' + (i + 1)} rows="3" value={r.metric} placeholder={METRIC_PLACEHOLDER} onChange={e => setRow(i, 'metric', e.target.value)} className={cellCls + ' no-print'} /><div data-testid={'print-metric-' + i} className="print-only whitespace-pre-wrap">{r.metric}</div></td>
+                                            <td className="border border-slate-300 p-1 no-print"><button type="button" aria-label={'行を削除 ' + (i + 1)} onClick={() => delRow(i)} className="text-rose-700 hover:bg-rose-50 rounded px-2 py-1 text-xs">削除</button></td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                            <div className="no-print flex flex-wrap items-center gap-2 mt-2">
+                                <label htmlFor="plan-add-fn" className="text-sm text-slate-700">行を追加</label>
+                                <select id="plan-add-fn" value={addFn} onChange={e => setAddFn(e.target.value)} className="p-2 border border-slate-300 rounded-lg bg-white text-sm">
+                                    <option value="">介入を選択</option>
+                                    {list.map(r => <option key={r.fn} value={r.fn}>{FUNCTIONS[r.fn].name}</option>)}
+                                </select>
+                                <button type="button" onClick={addRow} disabled={!addFn} className="px-3 py-2 border border-teal-600 text-teal-700 rounded-lg text-sm hover:bg-teal-50 disabled:opacity-40">追加</button>
+                            </div>
+                        </section>
+
+                        <section>
+                            <label htmlFor="f-reassess" className="text-sm font-semibold text-slate-800">再評価予定日</label>
+                            <div className="flex items-center gap-2 mt-1">
+                                <input id="f-reassess" type="date" value={a.reassessDate || ''} onChange={e => update({ reassessDate: e.target.value })} className="p-2 border border-slate-300 rounded-lg bg-white text-sm no-print" />
+                                <span data-testid="print-reassess" className="print-only text-sm">{a.reassessDate || ''}</span>
+                                <span className="text-xs text-slate-500 no-print">目安：3か月後</span>
+                            </div>
+                        </section>
+
+                        <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{DISCLAIMER}</p>
+                    </div>
+                </div>
+            );
+        };
+
+        /* ============ ICT 比較ビュー ============ */
+        const ALL = '__all__';
+        const compareSort = (x, y) =>
+            String(x.dept).localeCompare(String(y.dept), 'ja') ||
+            String(x.theme).localeCompare(String(y.theme), 'ja') ||
+            String(x.date).localeCompare(String(y.date));
+
+        const ComparisonView = ({ cmp, setCmp }) => {
+            const fileRef = useRef(null);
+            const [dragging, setDragging] = useState(false);
+            const cmpRef = useRef(cmp);
+            cmpRef.current = cmp;
+            const { rows, filterDept, filterTheme, errors, dupCount } = cmp;
+
+            const loadFiles = async (fileList) => {
+                const files = Array.prototype.slice.call(fileList || []);
+                if (!files.length) return;
+                const texts = await Promise.all(files.map(readFileText));
+                const byId = {};
+                cmpRef.current.rows.forEach(r => { byId[r.id] = r; });
+                const errs = [];
+                let dup = 0;
+                files.forEach((f, i) => {
+                    const r = texts[i] === null ? { ok: false } : BCW.parseImport(texts[i]);
+                    if (!r.ok) { errs.push(f.name + '：このアプリのファイルではありません'); return; }
+                    r.items.forEach(item => {
+                        const old = byId[item.id];
+                        if (old) {
+                            dup++;
+                            if (String(item.updatedAt) >= String(old.updatedAt)) byId[item.id] = item;
+                        } else byId[item.id] = item;
+                    });
+                });
+                setCmp(prev => ({ ...prev, rows: Object.keys(byId).map(k => byId[k]), errors: errs, dupCount: dup }));
+            };
+
+            const onPick = (e) => { const fl = e.target.files; loadFiles(fl); e.target.value = ''; };
+            const onDrop = (e) => { e.preventDefault(); setDragging(false); loadFiles(e.dataTransfer.files); };
+
+            const sortedRows = rows.slice().sort(compareSort);
+            const depts = Array.from(new Set(rows.map(r => r.dept))).sort((x, y) => String(x).localeCompare(String(y), 'ja'));
+            const themes = Array.from(new Set(rows.map(r => r.theme))).sort((x, y) => String(x).localeCompare(String(y), 'ja'));
+            const shown = sortedRows.filter(r => (filterDept === ALL || r.dept === filterDept) && (filterTheme === ALL || r.theme === filterTheme));
+
+            const topNames = (a) => {
+                const top = derivePriority(a).list.filter(r => r.tier === 'top').slice(0, 2);
+                return top.length ? top.map(r => window.BCW_DATA.FUNCTIONS[r.fn].name).join('、') : '—';
+            };
+
+            const exportCsv = () => downloadText(BCW.toCSV(shown), 'BCW_比較_' + BCW.today() + '.csv', 'text/csv;charset=utf-8');
+            const clear = () => setCmp({ rows: [], filterDept: ALL, filterTheme: ALL, errors: [], dupCount: 0 });
+            const btn = "px-4 py-2 rounded-xl text-sm font-medium border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors";
+
+            return (
+                <div className="max-w-6xl mx-auto space-y-6">
+                    <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-100 no-print">
+                        <h2 className="text-2xl font-bold text-slate-800 mb-2">ICT 比較ビュー</h2>
+                        <p className="text-sm text-slate-500 mb-4">各部署のリンクナースが書き出したファイルを複数まとめて読み込み、部署×項目を横並びで比較します。読み込んだ内容はこの画面だけで使われ、端末には保存されません。</p>
+                        <div data-testid="drop-zone"
+                            onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+                            onDragLeave={() => setDragging(false)}
+                            onDrop={onDrop}
+                            className={`border-2 border-dashed rounded-2xl p-6 text-center text-sm transition-colors ${dragging ? 'border-teal-500 bg-teal-50 text-teal-800' : 'border-slate-300 text-slate-500'}`}>
+                            <p className="mb-3">ここにファイルをドラッグ＆ドロップ、またはボタンから選択してください（複数可）</p>
+                            <button onClick={() => fileRef.current.click()} className="inline-flex items-center gap-2 px-4 py-2.5 border border-slate-300 bg-white text-slate-700 rounded-xl hover:bg-slate-50 font-medium transition-colors">
+                                <IconUpload className="w-4 h-4" /> ファイルを選ぶ
+                            </button>
+                            <input type="file" multiple ref={fileRef} className="hidden" accept=".json,application/json" onChange={onPick} aria-label="比較するファイル" />
+                        </div>
+                        {errors.length > 0 && (
+                            <div role="alert" className="mt-4 space-y-1">
+                                {errors.map((m, i) => (
+                                    <p key={i} className="text-sm text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">{m}</p>
+                                ))}
+                            </div>
+                        )}
+                        {dupCount > 0 && (
+                            <p data-testid="dup-notice" className="mt-3 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">重複した診断を{dupCount}件まとめました</p>
+                        )}
+                    </div>
+
+                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                        <div className="flex flex-wrap items-end gap-3 mb-4 no-print">
+                            <label className="text-xs text-slate-500 flex flex-col gap-1">部署
+                                <select value={filterDept} onChange={(e) => setCmp({ ...cmp, filterDept: e.target.value })} className="p-2 border border-slate-300 rounded-lg text-sm text-slate-800 bg-white">
+                                    <option value={ALL}>すべて</option>
+                                    {depts.map(d => <option key={d} value={d}>{d}</option>)}
+                                </select>
+                            </label>
+                            <label className="text-xs text-slate-500 flex flex-col gap-1">項目
+                                <select value={filterTheme} onChange={(e) => setCmp({ ...cmp, filterTheme: e.target.value })} className="p-2 border border-slate-300 rounded-lg text-sm text-slate-800 bg-white">
+                                    <option value={ALL}>すべて</option>
+                                    {themes.map(t => <option key={t} value={t}>{t}</option>)}
+                                </select>
+                            </label>
+                            <div className="flex gap-2 ml-auto">
+                                <button onClick={exportCsv} disabled={!shown.length} className={btn}>CSVで書き出し</button>
+                                <button onClick={() => window.print()} className={btn}>印刷</button>
+                                <button onClick={clear} disabled={!rows.length && !errors.length} className={btn}>クリア</button>
+                            </div>
+                        </div>
+                        <div id="printable-area" className="compare-print" data-testid="compare-print">
+                            <h3 className="text-lg font-bold text-slate-800 mb-1">部署×項目の比較（{shown.length}件）</h3>
+                            <p className="text-xs text-slate-500 mb-3">色：<span className="text-rose-700">赤＝重点課題（50未満）</span> / <span className="text-amber-700">黄＝要注意（50〜74）</span> / <span className="text-teal-700">緑＝強み（75以上）</span> / 灰＝判定不能。点数は0〜100。</p>
+                            {shown.length === 0 ? (
+                                <div className="text-center p-8 text-slate-400 text-sm border-2 border-dashed border-slate-200 rounded-2xl">
+                                    {rows.length === 0 ? 'ファイルを読み込むと、ここに一覧が表示されます。' : '条件に合う診断がありません。'}
+                                </div>
+                            ) : (
+                                <div className="overflow-x-auto">
+                                    <table className="w-full text-xs border-collapse" data-testid="compare-table">
+                                        <thead>
+                                            <tr className="text-left text-slate-500 border-b border-slate-200">
+                                                <th className="py-2 pr-2">部署</th>
+                                                <th className="py-2 pr-2">項目</th>
+                                                <th className="py-2 pr-2">評価日</th>
+                                                {COMPONENTS.map(c => <th key={c.id} className="py-2 px-1 text-center">{c.name}</th>)}
+                                                <th className="py-2 pl-2">上位介入</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {shown.map(a => {
+                                                const scores = BCW.componentScores(a.answers);
+                                                return (
+                                                    <tr key={a.id} data-testid="compare-row" className="border-b border-slate-100">
+                                                        <td className="py-2 pr-2 font-semibold text-slate-800">{a.dept}</td>
+                                                        <td className="py-2 pr-2 text-slate-700">{a.theme}</td>
+                                                        <td className="py-2 pr-2 text-slate-500 whitespace-nowrap">{a.date}</td>
+                                                        {COMPONENTS.map(c => {
+                                                            const sc = scores[c.id];
+                                                            const cls = BCW.classify(sc);
+                                                            return (
+                                                                <td key={c.id} className="px-1 py-1 text-center">
+                                                                    <span data-testid={'cell-' + c.id} data-class={cls} title={CLASS_LABEL[cls]}
+                                                                        className={`block rounded px-1 py-1 font-bold ${CLASS_STYLE[cls].badge}`}>
+                                                                        {typeof sc === 'number' ? Math.round(sc) : '—'}
+                                                                    </span>
+                                                                </td>
+                                                            );
+                                                        })}
+                                                        <td data-testid="compare-top" className="py-2 pl-2 text-slate-700">{topNames(a)}</td>
+                                                    </tr>
+                                                );
+                                            })}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        /* ============ 参考文献モーダル ============ */
+        const ReferencesModal = ({ onClose }) => {
+            const R = window.BCW_DATA.REFERENCES;
+            const ids = Object.keys(R);
+            return (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 no-print" onClick={onClose}>
+                    <div role="dialog" aria-modal="true" aria-label="参考文献" data-testid="references-modal"
+                        className="bg-white rounded-2xl shadow-xl max-w-3xl w-full max-h-[85vh] overflow-y-auto p-6" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex justify-between items-start mb-3">
+                            <h2 className="text-xl font-bold text-slate-800">参考文献</h2>
+                            <button onClick={onClose} aria-label="閉じる" className="px-3 py-1 text-slate-600 hover:bg-slate-100 rounded-lg">閉じる</button>
+                        </div>
+                        <p className="text-sm text-slate-600 mb-3">COM-B の質問項目、介入機能との対応、介入例は、以下の文献を参考にしています。</p>
+                        <p className="text-sm bg-amber-50 border border-amber-200 text-amber-900 rounded-lg p-3 mb-4">臨床例の文面（介入例など）はたたき台です。ICN（感染管理認定看護師）などの専門職によるレビューのうえ、自施設の状況に合わせて調整してください。</p>
+                        <ul className="space-y-3">
+                            {ids.map(id => (
+                                <li key={id} data-testid="reference-item" className="p-3 bg-slate-50 rounded-lg border border-slate-100">
+                                    <p className="font-semibold text-slate-800 text-sm">{R[id].short}</p>
+                                    <p className="text-slate-600 text-xs mt-1">{R[id].citation}</p>
+                                    {R[id].doi && (
+                                        <a className="text-teal-700 text-xs underline" href={'https://doi.org/' + R[id].doi} target="_blank" rel="noopener noreferrer">{'doi:' + R[id].doi}</a>
+                                    )}
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                </div>
+            );
+        };
+
+        /* ============ 取り込み時の上書き確認 ============ */
+        const DELETED_MARK = '__deleted__';
+        const fmtTime = (iso) => {
+            const d = new Date(iso);
+            return iso && !isNaN(d.getTime()) ? d.toLocaleString('ja-JP') : '不明';
+        };
+        const overwriteMessage = (local, incoming) => {
+            const older = String(incoming.updatedAt) < String(local.updatedAt);
+            return '同じ診断がすでにあります。上書きしますか？\n\n'
+                + '部署：' + (local.dept || '（部署未入力）') + '\n'
+                + '項目：' + (local.theme || '（項目未入力）') + '\n'
+                + '評価日：' + (local.date || '（未入力）') + '\n\n'
+                + 'この端末の内容：' + fmtTime(local.updatedAt) + ' 更新\n'
+                + 'ファイルの内容：' + fmtTime(incoming.updatedAt) + ' 更新'
+                + (older ? '\n\n※ファイルの方が古い内容です。上書きすると、この端末での新しい変更が失われます。' : '');
+        };
+
+        /* ============ App ============ */
+        const App = () => {
+            const [view, setView] = useState('library');
+            const [step, setStep] = useState(1);
+            const [current, setCurrent] = useState(null);
+            const [library, setLibrary] = useState(() => storageLoad());
+            // ファイルに書き出していない変更のある診断の id。削除は DELETED_MARK で表し、全件保存でのみ消える
+            const [dirtyIds, setDirtyIds] = useState([]);
+            const dirtySinceExport = dirtyIds.length > 0;
+            const markDirty = (id) => setDirtyIds(prev => (prev.indexOf(id) >= 0 ? prev : prev.concat([id])));
+            const clearDirty = (id) => setDirtyIds(prev => prev.filter(x => x !== id));
+            const [storageOk, setStorageOk] = useState(() => storageProbe());
+            const [importError, setImportError] = useState('');
+            const [refOpen, setRefOpen] = useState(false);
+            const [cmp, setCmp] = useState({ rows: [], filterDept: ALL, filterTheme: ALL, errors: [], dupCount: 0 });
+            const libRef = useRef(library);
+
+            const commitLibrary = (next, dirtyId) => {
+                libRef.current = next;
+                setLibrary(next);
+                if (dirtyId) markDirty(dirtyId);
+                setStorageOk(storageSave(next));
+            };
+
+            const sorted = library.slice().sort((x, y) => String(y.updatedAt).localeCompare(String(x.updatedAt)));
+
+            const create = () => { setCurrent(BCW.newAssessment({ answers: {}, themeMode: '' })); setStep(1); setView('wizard'); setImportError(''); };
+            const open = (a) => { setCurrent(a); setStep(1); setView('wizard'); setImportError(''); };
+            const toLibrary = () => { setView('library'); setCurrent(null); setImportError(''); };
+
+            const update = (patch, opts) => {
+                const silent = !!(opts && opts.silent);
+                const next = silent ? { ...current, ...patch } : { ...current, ...patch, updatedAt: new Date().toISOString() };
+                setCurrent(next);
+                const lib = libRef.current;
+                const exists = lib.some(x => x.id === next.id);
+                commitLibrary(exists ? lib.map(x => x.id === next.id ? next : x) : lib.concat([next]), silent ? null : next.id);
+            };
+
+            const remove = (id) => {
+                if (!window.confirm('この診断を削除します。よろしいですか？')) return;
+                commitLibrary(libRef.current.filter(x => x.id !== id), DELETED_MARK);
+                clearDirty(id);
+            };
+
+            const exportCurrent = () => {
+                if (view === 'wizard' && current) {
+                    downloadJSON(current, BCW.exportFilename(current));
+                    clearDirty(current.id);
+                } else {
+                    downloadJSON(libRef.current, 'BCW_ライブラリ全件_' + BCW.today() + '.json');
+                    setDirtyIds([]);
+                }
+            };
+
+            const handleImport = (e) => {
+                const file = e.target.files[0];
+                e.target.value = '';
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (ev) => {
+                    const r = BCW.parseImport(String(ev.target.result));
+                    if (!r.ok) { setImportError(r.error); return; }
+                    setImportError('');
+                    let lib = libRef.current.slice();
+                    r.items.forEach(item => {
+                        const i = lib.findIndex(x => x.id === item.id);
+                        if (i >= 0) {
+                            if (window.confirm(overwriteMessage(lib[i], item))) { lib[i] = item; clearDirty(item.id); }
+                        } else lib.push(item);
+                    });
+                    commitLibrary(lib, null);
+                };
+                reader.onerror = () => setImportError('ファイルを読み込めませんでした');
+                reader.readAsText(file);
+            };
+
+            const inWizard = view === 'wizard' && current;
+            const inCompare = view === 'compare';
+            const exportLabel = inWizard ? 'ファイルに保存' : '全件をファイルに保存';
+
+            return (
+                <div className="min-h-screen flex flex-col">
+                    <header className="bg-teal-800 text-white shadow-md sticky top-0 z-40 no-print">
+                        <div className="max-w-6xl mx-auto px-4 py-3 flex justify-between items-center flex-wrap gap-2">
+                            <h1 className="text-xl font-bold flex items-center gap-2">
+                                <IconClipboard className="w-6 h-6 text-teal-200" />
+                                Nudge4Infection <span className="font-normal text-teal-200">| BCW×COM-B</span>
+                            </h1>
+                            <div className="flex items-center gap-2 text-sm flex-wrap">
+                                <a href="./index.html" className="flex items-center gap-1 hover:bg-teal-700 px-3 py-1.5 rounded transition-colors" title="EASTナッジ設計ツールへ">
+                                    <IconArrowLeft className="w-4 h-4" /> EASTツール
+                                </a>
+                                <a href="./cfir2.html" className="flex items-center gap-1 hover:bg-teal-700 px-3 py-1.5 rounded transition-colors" title="CFIR2.0 実装評価ツールへ">
+                                    <IconArrowRight className="w-4 h-4" /> CFIR2.0
+                                </a>
+                                <button onClick={() => setRefOpen(true)} className="flex items-center gap-1 hover:bg-teal-700 px-3 py-1.5 rounded transition-colors">
+                                    <IconInfo className="w-4 h-4" /> 参考文献
+                                </button>
+                                {!inCompare && (
+                                    <button onClick={() => { setView('compare'); setCurrent(null); }} className="flex items-center gap-1 hover:bg-teal-700 px-3 py-1.5 rounded transition-colors">
+                                        <IconList className="w-4 h-4" /> ICT 比較ビュー
+                                    </button>
+                                )}
+                                {inCompare && (
+                                    <button onClick={toLibrary} className="flex items-center gap-1 hover:bg-teal-700 px-3 py-1.5 rounded transition-colors">
+                                        <IconList className="w-4 h-4" /> 診断ライブラリ
+                                    </button>
+                                )}
+                                {inWizard && (
+                                    <button onClick={toLibrary} className="flex items-center gap-1 hover:bg-teal-700 px-3 py-1.5 rounded transition-colors">
+                                        <IconList className="w-4 h-4" /> 一覧へ
+                                    </button>
+                                )}
+                                {!inCompare && (
+                                    <button onClick={exportCurrent} className="flex items-center gap-1 bg-teal-700 hover:bg-teal-600 px-3 py-1.5 rounded transition-colors">
+                                        <IconSave className="w-4 h-4" /> {exportLabel}
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    </header>
+
+                    {refOpen && <ReferencesModal onClose={() => setRefOpen(false)} />}
+
+                    {(dirtySinceExport || !storageOk) && (
+                        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 text-sm no-print">
+                            <div className="max-w-6xl mx-auto px-4 py-2 space-y-1">
+                                {!storageOk && (
+                                    <p className="flex items-center gap-2"><IconAlert className="w-4 h-4 shrink-0" /><span>{STORAGE_BLOCKED_TEXT}</span></p>
+                                )}
+                                {dirtySinceExport && (
+                                    <p className="flex items-center gap-2"><IconAlert className="w-4 h-4 shrink-0" /><span>{DIRTY_TEXT}</span></p>
+                                )}
+                                {dirtySinceExport && inWizard && dirtyIds.indexOf(current.id) < 0 && (
+                                    <p data-testid="dirty-others" className="pl-6 text-xs">この診断は保存済みです。ほかの診断（または削除）に未保存の変更があります。一覧の「全件をファイルに保存」で保存してください。</p>
+                                )}
+                            </div>
+                        </div>
+                    )}
+
+                    {inWizard && (
+                        <nav aria-label="ステップ" className="bg-white border-b border-slate-200 shadow-sm no-print">
+                            <div className="max-w-5xl mx-auto px-4 py-3 flex justify-between items-center text-sm font-medium overflow-x-auto gap-2">
+                                {[1, 2, 3, 4, 5].map(s => (
+                                    <React.Fragment key={s}>
+                                        <button onClick={() => setStep(s)} aria-current={step === s ? 'step' : undefined}
+                                            className={`flex items-center gap-2 transition-colors whitespace-nowrap ${step === s ? 'text-teal-700 font-bold' : 'text-slate-500 hover:text-teal-600'}`}>
+                                            <span className={`w-6 h-6 flex items-center justify-center rounded-full text-xs ${step === s ? 'bg-teal-700 text-white' : step > s ? 'bg-slate-200 text-slate-700' : 'bg-slate-100 text-slate-400'}`}>
+                                                {step > s ? <IconCheck className="w-3 h-3" /> : s}
+                                            </span>
+                                            <span className="hidden sm:inline">{STEP_LABELS[s - 1]}</span>
+                                        </button>
+                                        {s < 5 && <IconArrowRight className="text-slate-300 w-4 h-4 shrink-0" />}
+                                    </React.Fragment>
+                                ))}
+                            </div>
+                        </nav>
+                    )}
+
+                    <main className="flex-1 max-w-6xl mx-auto w-full p-4 sm:p-6 overflow-x-hidden">
+                        {inCompare ? (
+                            <ComparisonView cmp={cmp} setCmp={setCmp} />
+                        ) : !inWizard ? (
+                            <LibraryView list={sorted} onCreate={create} onOpen={open} onDelete={remove} onImport={handleImport} importError={importError} />
+                        ) : (
+                            <React.Fragment>
+                                {step === 1 ? <SetupStep key={current.id} a={current} update={update} />
+                                    : step === 2 ? <DiagnosisStep key={current.id} a={current} update={update} />
+                                    : step === 3 ? <ResultsStep a={current} />
+                                    : step === 4 ? <PriorityStep a={current} update={update} />
+                                    : <PlanStep key={current.id} a={current} update={update} onExport={exportCurrent} />}
+                                <div className="max-w-3xl mx-auto flex justify-between mt-6 no-print">
+                                    <button onClick={() => setStep(Math.max(1, step - 1))} disabled={step === 1}
+                                        className="flex items-center gap-2 px-5 py-2.5 border border-slate-300 text-slate-700 rounded-xl hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+                                        <IconArrowLeft className="w-4 h-4" /> 戻る
+                                    </button>
+                                    <button onClick={() => setStep(Math.min(5, step + 1))} disabled={step === 5}
+                                        className="flex items-center gap-2 px-5 py-2.5 bg-teal-700 text-white rounded-xl font-bold hover:bg-teal-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+                                        次へ <IconArrowRight className="w-4 h-4" />
+                                    </button>
+                                </div>
+                            </React.Fragment>
+                        )}
+                    </main>
+
+                    <footer className="text-center text-xs text-slate-400 py-4 no-print">
+                        データはこの端末のブラウザ内に保存されます。患者情報は入力しないでください。
+                    </footer>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
