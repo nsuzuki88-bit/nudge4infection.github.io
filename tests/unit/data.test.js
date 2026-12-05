@@ -27,7 +27,7 @@ test('12 questions, 2 per component, all contain {行動}', () => {
   assert.strictEqual(D.QUESTIONS[0].text, 'スタッフは{行動}を正しい手技で行える');
 });
 
-test('matrix matches Michie 2011 (spec §5④ table)', () => {
+test('matrix matches Michie 2014 BCW Guide (spec §5④ table)', () => {
   const expected = {
     cap_phys: ['enablement', 'training'],
     cap_psy: ['education', 'enablement', 'training'],
@@ -72,12 +72,17 @@ test('every ref id used in examples exists in REFERENCES', () => {
   D.THEMES.forEach(t => FN_IDS.forEach(fn => t.examples[fn].refs.forEach(r => assert.ok(D.REFERENCES[r], t.id + ' ' + fn + ' ' + r))));
 });
 
-test('11 references with required fields', () => {
-  const ids = ['michie2011', 'keyworth2020', 'gould2017', 'allegranzi2013', 'lydon2017', 'edwards2012', 'srigley2015', 'ivers2025', 'davey2017', 'caris2018', 'greene2022'];
+test('12 references with required fields', () => {
+  const ids = ['michie2011', 'michie2014', 'keyworth2020', 'gould2017', 'allegranzi2013', 'lydon2017', 'edwards2012', 'srigley2015', 'ivers2025', 'davey2017', 'caris2018', 'greene2022'];
   assert.deepStrictEqual(Object.keys(D.REFERENCES).sort(), ids.slice().sort());
   Object.keys(D.REFERENCES).forEach(id => {
     const r = D.REFERENCES[id];
     assert.ok(r.short && r.citation, id);
+  });
+  assert.strictEqual(D.REFERENCES.michie2014.doi, '');
+  assert.strictEqual(D.REFERENCES.michie2014.oa, false);
+  Object.keys(D.REFERENCES).forEach(id => {
+    const r = D.REFERENCES[id];
     assert.strictEqual(typeof r.oa, 'boolean', id);
     assert.strictEqual(typeof r.doi, 'string', id);
   });

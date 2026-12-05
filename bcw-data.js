@@ -7,12 +7,11 @@
  *        実際に支持している場合だけ付けています。直接の根拠がない組み合わせは refs: [] です。
  *
  * MATRIX について：
- *   設計書 §5④ の表（= Michie, Atkins & West 2014『The Behaviour Change Wheel: A Guide
- *   to Designing Interventions』の対応表）に従う。Michie ら 2011（Implement Sci 6:42）の
- *   Table 2 と照合した結果、原著 2011 では
- *     ・自動的動機（M-Au）に「トレーニング」がない
- *     ・社会的機会（O-So）に「モデリング」がない
- *   の2点が異なる。設計書（承認済み）を優先し、この差は ICT への報告事項とする。
+ *   COM-B モデルは Michie ら 2011（Implement Sci 6:42, REFERENCES.michie2011）による。
+ *   COM-B 要素×介入機能の対応表（MATRIX）は、Michie, Atkins & West 2014
+ *   『The Behaviour Change Wheel: A Guide to Designing Interventions』（REFERENCES.michie2014）の
+ *   対応表に従う（設計書 §5④）。参考：2011 年原著の Table 2 では、自動的動機に
+ *   「トレーニング」、社会的機会に「モデリング」が含まれていない。
  *
  * ES2015 まで（?. や ?? は使わない）。Node では require、ブラウザでは window.BCW_DATA。
  */
@@ -235,6 +234,12 @@ var BCW_DATA = (function () {
       citation: 'Michie S, van Stralen MM, West R. The behaviour change wheel: a new method for characterising and designing behaviour change interventions. Implement Sci. 2011;6:42.',
       doi: '10.1186/1748-5908-6-42',
       oa: true
+    },
+    michie2014: {
+      short: 'Michie ら 2014（BCW ガイド：COM-B と介入機能の対応表）',
+      citation: 'Michie S, Atkins L, West R. The Behaviour Change Wheel: A Guide to Designing Interventions. London: Silverback Publishing; 2014.',
+      doi: '',
+      oa: false
     },
     keyworth2020: {
       short: 'Keyworth ら 2020（COM-B 簡易尺度）',
