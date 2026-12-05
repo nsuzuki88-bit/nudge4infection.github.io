@@ -775,6 +775,54 @@ test('ICT comparison view has been removed', async (page) => {
   assert.deepStrictEqual(errors, []);
 });
 
+test('bcw.html loads everything from the repo: no external requests; Tailwind styles apply', async (page) => {
+  const external = [];
+  page.on('request', (r) => { const u = r.url(); if (/^https?:/.test(u) && u.indexOf('http://app.local/') !== 0) external.push(u); });
+  const { errors } = await openApp(page);
+  await page.getByRole('heading', { name: /BCW×COM-B/ }).waitFor();
+  await createHandHygiene(page);
+  assert.deepStrictEqual(external, []);
+  const bg = await page.locator('header').evaluate((el) => getComputedStyle(el).backgroundColor);
+  assert.strictEqual(bg, 'rgb(17, 94, 89)'); // bg-teal-800
+  assert.deepStrictEqual(errors, []);
+});
+
+test('footer: license link and offline ZIP link (files exist in the repo)', async (page) => {
+  const fs = require('fs'); const path = require('path');
+  const { errors } = await openApp(page);
+  assert.strictEqual(await page.getByTestId('license-link').getAttribute('href'), './LICENSE.txt');
+  assert.strictEqual(await page.getByTestId('offline-link').getAttribute('href'), './download/bcw-offline.zip');
+  const root = path.join(__dirname, '..', '..');
+  assert.ok(fs.readFileSync(path.join(root, 'LICENSE.txt'), 'utf8').startsWith('MIT License'));
+  assert.ok(fs.statSync(path.join(root, 'download', 'bcw-offline.zip')).size > 100000);
+  assert.deepStrictEqual(errors, []);
+});
+
+test('offline ZIP: unzipped bcw.html works from file:// with all network blocked', async (page) => {
+  const fs = require('fs'); const path = require('path'); const os = require('os'); const { execFileSync } = require('child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bcw-offline-'));
+  execFileSync('unzip', ['-q', path.join(__dirname, '..', '..', 'download', 'bcw-offline.zip'), '-d', dir]);
+  const html = path.join(dir, 'BCW-COM-B-offline', 'bcw.html');
+  const external = [];
+  await page.route(/^https?:\/\//, (route) => { external.push(route.request().url()); return route.abort(); });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('file://' + html);
+  await page.getByRole('heading', { name: /BCW×COM-B/ }).waitFor();
+  await createHandHygiene(page);
+  await page.getByRole('navigation', { name: 'ステップ' }).getByRole('button').nth(1).click();
+  await page.getByTestId('q-cap_phys_1').getByRole('button', { name: '全くそう思わない' }).click();
+  assert.strictEqual(await page.getByTestId('q-cap_phys_1').getByRole('button', { name: '全くそう思わない' }).getAttribute('aria-pressed'), 'true');
+  const bg = await page.locator('header').evaluate((el) => getComputedStyle(el).backgroundColor);
+  assert.strictEqual(bg, 'rgb(17, 94, 89)');
+  assert.strictEqual(await page.getByTestId('offline-link').count(), 0);
+  assert.strictEqual(await page.getByTestId('license-link').count(), 1);
+  for (const f of ['README.txt', 'LICENSE.txt', 'manual/bcw-manual.docx', 'vendor/licenses/inter-OFL.txt']) assert.ok(fs.existsSync(path.join(dir, 'BCW-COM-B-offline', f)), f);
+  assert.deepStrictEqual(external, []);
+  assert.deepStrictEqual(errors, []);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('bcw header links to cfir2.html', async (page) => {
   await openApp(page);
   assert.strictEqual(await page.locator('a[href="./cfir2.html"]').count(), 1);
