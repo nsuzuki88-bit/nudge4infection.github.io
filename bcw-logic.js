@@ -223,28 +223,6 @@ var BCW = (function () {
     return 'BCW_' + clean(a.dept) + '_' + clean(theme) + '_' + clean(a.date) + '.json';
   }
 
-  function csvField(v) {
-    var s = v === null || v === undefined ? '' : String(v);
-    if (/^[=+\-@]/.test(s)) s = "'" + s;
-    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-  }
-
-  function toCSV(assessments) {
-    var header = ['部署', '項目', '評価日']
-      .concat(COMPONENTS.map(function (c) { return c.name; }))
-      .concat(['最優先1', '最優先2']);
-    var rows = [header].concat((assessments || []).map(function (a) {
-      var scores = componentScores(a.answers);
-      var pr = prioritize(needScores(scores), a.apease, scores)
-        .filter(function (r) { return r.tier === 'top'; });
-      var names = [0, 1].map(function (i) { return pr[i] ? FUNCTIONS[pr[i].fn].name : ''; });
-      return [a.dept, a.theme, a.date]
-        .concat(COMPONENTS.map(function (c) { return scores[c.id] === null ? '' : Math.round(scores[c.id]); }))
-        .concat(names);
-    }));
-    return '\uFEFF' + rows.map(function (r) { return r.map(csvField).join(','); }).join('\r\n');
-  }
-
   return {
     componentScores: componentScores,
     classify: classify,
@@ -256,8 +234,7 @@ var BCW = (function () {
     normalizeLibrary: normalizeLibrary,
     parseImport: parseImport,
     exportFilename: exportFilename,
-    today: today,
-    toCSV: toCSV
+    today: today
   };
 })();
 

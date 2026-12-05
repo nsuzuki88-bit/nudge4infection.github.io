@@ -30,8 +30,6 @@
             }
             .no-print { display: none !important; }
             .print-only { display: block !important; }
-            #printable-area.compare-print .overflow-x-auto { overflow: visible !important; }
-            #printable-area.compare-print table { font-size: 9px; }
         }
         .print-only { display: none; }
     </style>
@@ -87,12 +85,6 @@
             setTimeout(() => URL.revokeObjectURL(url), 1000);
         };
         const downloadJSON = (data, filename) => downloadText(JSON.stringify(data, null, 2), filename, 'application/json');
-        const readFileText = (file) => new Promise((resolve) => {
-            const reader = new FileReader();
-            reader.onload = (ev) => resolve(String(ev.target.result));
-            reader.onerror = () => resolve(null);
-            reader.readAsText(file);
-        });
 
         /* ============ Icons ============ */
         const Icon = (path) => ({ className = "w-5 h-5" }) => (
@@ -698,160 +690,6 @@
             );
         };
 
-        /* ============ ICT 比較ビュー ============ */
-        const ALL = '__all__';
-        const compareSort = (x, y) =>
-            String(x.dept).localeCompare(String(y.dept), 'ja') ||
-            String(x.theme).localeCompare(String(y.theme), 'ja') ||
-            String(x.date).localeCompare(String(y.date));
-
-        const ComparisonView = ({ cmp, setCmp }) => {
-            const fileRef = useRef(null);
-            const [dragging, setDragging] = useState(false);
-            const cmpRef = useRef(cmp);
-            cmpRef.current = cmp;
-            const { rows, filterDept, filterTheme, errors, dupCount } = cmp;
-
-            const loadFiles = async (fileList) => {
-                const files = Array.prototype.slice.call(fileList || []);
-                if (!files.length) return;
-                const texts = await Promise.all(files.map(readFileText));
-                const byId = {};
-                cmpRef.current.rows.forEach(r => { byId[r.id] = r; });
-                const errs = [];
-                let dup = 0;
-                files.forEach((f, i) => {
-                    const r = texts[i] === null ? { ok: false } : BCW.parseImport(texts[i]);
-                    if (!r.ok) { errs.push(f.name + '：このアプリのファイルではありません'); return; }
-                    r.items.forEach(item => {
-                        const old = byId[item.id];
-                        if (old) {
-                            dup++;
-                            if (String(item.updatedAt) >= String(old.updatedAt)) byId[item.id] = item;
-                        } else byId[item.id] = item;
-                    });
-                });
-                setCmp(prev => ({ ...prev, rows: Object.keys(byId).map(k => byId[k]), errors: errs, dupCount: dup }));
-            };
-
-            const onPick = (e) => { const fl = e.target.files; loadFiles(fl); e.target.value = ''; };
-            const onDrop = (e) => { e.preventDefault(); setDragging(false); loadFiles(e.dataTransfer.files); };
-
-            const sortedRows = rows.slice().sort(compareSort);
-            const depts = Array.from(new Set(rows.map(r => r.dept))).sort((x, y) => String(x).localeCompare(String(y), 'ja'));
-            const themes = Array.from(new Set(rows.map(r => r.theme))).sort((x, y) => String(x).localeCompare(String(y), 'ja'));
-            const shown = sortedRows.filter(r => (filterDept === ALL || r.dept === filterDept) && (filterTheme === ALL || r.theme === filterTheme));
-
-            const topNames = (a) => {
-                const top = derivePriority(a).list.filter(r => r.tier === 'top').slice(0, 2);
-                return top.length ? top.map(r => window.BCW_DATA.FUNCTIONS[r.fn].name).join('、') : '—';
-            };
-
-            const exportCsv = () => downloadText(BCW.toCSV(shown), 'BCW_比較_' + BCW.today() + '.csv', 'text/csv;charset=utf-8');
-            const clear = () => setCmp({ rows: [], filterDept: ALL, filterTheme: ALL, errors: [], dupCount: 0 });
-            const btn = "px-4 py-2 rounded-xl text-sm font-medium border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors";
-
-            return (
-                <div className="max-w-6xl mx-auto space-y-6">
-                    <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-100 no-print">
-                        <h2 className="text-2xl font-bold text-slate-800 mb-2">ICT 比較ビュー</h2>
-                        <p className="text-sm text-slate-500 mb-4">各部署のリンクナースが書き出したファイルを複数まとめて読み込み、部署×項目を横並びで比較します。読み込んだ内容はこの画面だけで使われ、端末には保存されません。</p>
-                        <div data-testid="drop-zone"
-                            onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-                            onDragLeave={() => setDragging(false)}
-                            onDrop={onDrop}
-                            className={`border-2 border-dashed rounded-2xl p-6 text-center text-sm transition-colors ${dragging ? 'border-teal-500 bg-teal-50 text-teal-800' : 'border-slate-300 text-slate-500'}`}>
-                            <p className="mb-3">ここにファイルをドラッグ＆ドロップ、またはボタンから選択してください（複数可）</p>
-                            <button onClick={() => fileRef.current.click()} className="inline-flex items-center gap-2 px-4 py-2.5 border border-slate-300 bg-white text-slate-700 rounded-xl hover:bg-slate-50 font-medium transition-colors">
-                                <IconUpload className="w-4 h-4" /> ファイルを選ぶ
-                            </button>
-                            <input type="file" multiple ref={fileRef} className="hidden" accept=".json,application/json" onChange={onPick} aria-label="比較するファイル" />
-                        </div>
-                        {errors.length > 0 && (
-                            <div role="alert" className="mt-4 space-y-1">
-                                {errors.map((m, i) => (
-                                    <p key={i} className="text-sm text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">{m}</p>
-                                ))}
-                            </div>
-                        )}
-                        {dupCount > 0 && (
-                            <p data-testid="dup-notice" className="mt-3 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">重複した診断を{dupCount}件まとめました</p>
-                        )}
-                    </div>
-
-                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-                        <div className="flex flex-wrap items-end gap-3 mb-4 no-print">
-                            <label className="text-xs text-slate-500 flex flex-col gap-1">部署
-                                <select value={filterDept} onChange={(e) => setCmp({ ...cmp, filterDept: e.target.value })} className="p-2 border border-slate-300 rounded-lg text-sm text-slate-800 bg-white">
-                                    <option value={ALL}>すべて</option>
-                                    {depts.map(d => <option key={d} value={d}>{d}</option>)}
-                                </select>
-                            </label>
-                            <label className="text-xs text-slate-500 flex flex-col gap-1">項目
-                                <select value={filterTheme} onChange={(e) => setCmp({ ...cmp, filterTheme: e.target.value })} className="p-2 border border-slate-300 rounded-lg text-sm text-slate-800 bg-white">
-                                    <option value={ALL}>すべて</option>
-                                    {themes.map(t => <option key={t} value={t}>{t}</option>)}
-                                </select>
-                            </label>
-                            <div className="flex gap-2 ml-auto">
-                                <button onClick={exportCsv} disabled={!shown.length} className={btn}>CSVで書き出し</button>
-                                <button onClick={() => window.print()} className={btn}>印刷</button>
-                                <button onClick={clear} disabled={!rows.length && !errors.length} className={btn}>クリア</button>
-                            </div>
-                        </div>
-                        <div id="printable-area" className="compare-print" data-testid="compare-print">
-                            <h3 className="text-lg font-bold text-slate-800 mb-1">部署×項目の比較（{shown.length}件）</h3>
-                            <p className="text-xs text-slate-500 mb-3">色：<span className="text-rose-700">赤＝重点課題（50未満）</span> / <span className="text-amber-700">黄＝要注意（50〜74）</span> / <span className="text-teal-700">緑＝強み（75以上）</span> / 灰＝判定不能。点数は0〜100。</p>
-                            {shown.length === 0 ? (
-                                <div className="text-center p-8 text-slate-400 text-sm border-2 border-dashed border-slate-200 rounded-2xl">
-                                    {rows.length === 0 ? 'ファイルを読み込むと、ここに一覧が表示されます。' : '条件に合う診断がありません。'}
-                                </div>
-                            ) : (
-                                <div className="overflow-x-auto">
-                                    <table className="w-full text-xs border-collapse" data-testid="compare-table">
-                                        <thead>
-                                            <tr className="text-left text-slate-500 border-b border-slate-200">
-                                                <th className="py-2 pr-2">部署</th>
-                                                <th className="py-2 pr-2">項目</th>
-                                                <th className="py-2 pr-2">評価日</th>
-                                                {COMPONENTS.map(c => <th key={c.id} className="py-2 px-1 text-center">{c.name}</th>)}
-                                                <th className="py-2 pl-2">上位介入</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {shown.map(a => {
-                                                const scores = BCW.componentScores(a.answers);
-                                                return (
-                                                    <tr key={a.id} data-testid="compare-row" className="border-b border-slate-100">
-                                                        <td className="py-2 pr-2 font-semibold text-slate-800">{a.dept}</td>
-                                                        <td className="py-2 pr-2 text-slate-700">{a.theme}</td>
-                                                        <td className="py-2 pr-2 text-slate-500 whitespace-nowrap">{a.date}</td>
-                                                        {COMPONENTS.map(c => {
-                                                            const sc = scores[c.id];
-                                                            const cls = BCW.classify(sc);
-                                                            return (
-                                                                <td key={c.id} className="px-1 py-1 text-center">
-                                                                    <span data-testid={'cell-' + c.id} data-class={cls} title={CLASS_LABEL[cls]}
-                                                                        className={`block rounded px-1 py-1 font-bold ${CLASS_STYLE[cls].badge}`}>
-                                                                        {typeof sc === 'number' ? Math.round(sc) : '—'}
-                                                                    </span>
-                                                                </td>
-                                                            );
-                                                        })}
-                                                        <td data-testid="compare-top" className="py-2 pl-2 text-slate-700">{topNames(a)}</td>
-                                                    </tr>
-                                                );
-                                            })}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                </div>
-            );
-        };
-
         /* ============ 参考文献モーダル ============ */
         const ReferencesModal = ({ onClose }) => {
             const R = window.BCW_DATA.REFERENCES;
@@ -913,7 +751,6 @@
             const [storageOk, setStorageOk] = useState(() => storageProbe());
             const [importError, setImportError] = useState('');
             const [refOpen, setRefOpen] = useState(false);
-            const [cmp, setCmp] = useState({ rows: [], filterDept: ALL, filterTheme: ALL, errors: [], dupCount: 0 });
             const libRef = useRef(library);
 
             const commitLibrary = (next, dirtyId) => {
@@ -977,7 +814,6 @@
             };
 
             const inWizard = view === 'wizard' && current;
-            const inCompare = view === 'compare';
             const exportLabel = inWizard ? 'ファイルに保存' : '全件をファイルに保存';
 
             return (
@@ -1001,26 +837,14 @@
                                 <button onClick={() => setRefOpen(true)} className="flex items-center gap-1 hover:bg-teal-700 px-3 py-1.5 rounded transition-colors">
                                     <IconInfo className="w-4 h-4" /> 参考文献
                                 </button>
-                                {!inCompare && (
-                                    <button onClick={() => { setView('compare'); setCurrent(null); }} className="flex items-center gap-1 hover:bg-teal-700 px-3 py-1.5 rounded transition-colors">
-                                        <IconList className="w-4 h-4" /> ICT 比較ビュー
-                                    </button>
-                                )}
-                                {inCompare && (
-                                    <button onClick={toLibrary} className="flex items-center gap-1 hover:bg-teal-700 px-3 py-1.5 rounded transition-colors">
-                                        <IconList className="w-4 h-4" /> 診断ライブラリ
-                                    </button>
-                                )}
                                 {inWizard && (
                                     <button onClick={toLibrary} className="flex items-center gap-1 hover:bg-teal-700 px-3 py-1.5 rounded transition-colors">
                                         <IconList className="w-4 h-4" /> 一覧へ
                                     </button>
                                 )}
-                                {!inCompare && (
-                                    <button onClick={exportCurrent} className="flex items-center gap-1 bg-teal-700 hover:bg-teal-600 px-3 py-1.5 rounded transition-colors">
-                                        <IconSave className="w-4 h-4" /> {exportLabel}
-                                    </button>
-                                )}
+                                <button onClick={exportCurrent} className="flex items-center gap-1 bg-teal-700 hover:bg-teal-600 px-3 py-1.5 rounded transition-colors">
+                                    <IconSave className="w-4 h-4" /> {exportLabel}
+                                </button>
                             </div>
                         </div>
                     </header>
@@ -1063,9 +887,7 @@
                     )}
 
                     <main className="flex-1 max-w-6xl mx-auto w-full p-4 sm:p-6 overflow-x-hidden">
-                        {inCompare ? (
-                            <ComparisonView cmp={cmp} setCmp={setCmp} />
-                        ) : !inWizard ? (
+                        {!inWizard ? (
                             <LibraryView list={sorted} onCreate={create} onOpen={open} onDelete={remove} onImport={handleImport} importError={importError} />
                         ) : (
                             <React.Fragment>
