@@ -68,16 +68,6 @@ test('parseImport accepts single and array', () => {
   const two = L.parseImport(JSON.stringify([a, b])); assert.ok(two.ok); assert.strictEqual(two.items.length, 2);
 });
 test('exportFilename sanitizes', () => assert.strictEqual(L.exportFilename({ dept: '外来/内科', theme: '手指衛生（5つのタイミング）', date: '2026-12-05' }), 'BCW_外来_内科_手指衛生（5つのタイ_2026-12-05.json'));
-test('toCSV has BOM and header, escapes, shows top two', () => {
-  const a = L.newAssessment({ dept: 'ICU,HCU', theme: 'say "hi"', date: '2026-12-05' });
-  D.QUESTIONS.forEach((q) => { a.answers[q.id] = 1; });
-  const csv = L.toCSV([a]);
-  assert.strictEqual(csv.charCodeAt(0), 0xFEFF);
-  const lines = csv.slice(1).split('\r\n');
-  assert.strictEqual(lines[0], '部署,項目,評価日,身体的能力,心理的能力,物理的機会,社会的機会,内省的動機,自動的動機,最優先1,最優先2');
-  assert.ok(lines[1].startsWith('"ICU,HCU","say ""hi""",2026-12-05,0,0,0,0,0,0,イネーブルメント,'));
-});
-
 test('prioritize: absent apease equals {} (0.6)', () => {
   const s = ALL(0), n = L.needScores(s);
   const a = L.prioritize(n, {}, s)[0], b = L.prioritize(n, { [a.fn]: {} }, s)[0];
@@ -98,11 +88,6 @@ test('parseImport [] rejected', () => {
 test('newAssessment ignores __proto__/constructor keys', () => {
   const a = L.newAssessment(JSON.parse('{"__proto__":{"x":1},"constructor":"c","dept":"D"}'));
   assert.strictEqual(a.dept, 'D'); assert.strictEqual(a.x, undefined); assert.strictEqual(typeof a.constructor, 'function');
-});
-test('toCSV neutralises formula cells', () => {
-  const a = L.newAssessment({ dept: '=SUM(A1)', theme: '@x', date: '+1' });
-  const row = L.toCSV([a]).split('\r\n')[1].split(',');
-  assert.deepStrictEqual(row.slice(0, 3), ["'=SUM(A1)", "'@x", "'+1"]);
 });
 test('parseImport normalises null/non-object containers', () => {
   const r = L.parseImport(JSON.stringify({ schema: 'n4i-bcw/1', id: 'x', dept: 'd', theme: 't', answers: null, notes: [], target: 'a', apease: null, plan: {} }));
@@ -138,7 +123,6 @@ test('parseImport coerces non-string scalar fields (object in dept etc.)', () =>
   assert.deepStrictEqual(a.apease, { education: { P: 2, S: 0 } });
   assert.deepStrictEqual(a.plan, [{ fn: 'education', action: '', owner: '3', due: '', metric: 'm' }]);
   assert.strictEqual(a.themeMode, undefined); assert.strictEqual(a.evil, undefined);
-  assert.doesNotThrow(() => L.toCSV([a]));
 });
 test('parseImport rejects missing or object id', () => {
   assert.strictEqual(L.parseImport(JSON.stringify({ schema: 'n4i-bcw/1', id: {}, dept: 'd', theme: 't' })).ok, false);

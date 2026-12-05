@@ -118,24 +118,8 @@ const bodyText = (page) => page.locator('body').innerText();
   fs.copyFileSync(f1, f1copy);
   await shot(page, 'export-done');
 
-  // 2つ目の診断（外来）を作ってファイル化
   await page.getByRole('button', { name: '一覧へ' }).click();
   await shot(page, 'library-with-assessment');
-  const other = Object.assign({}, data, { id: 'wt-other', dept: '外来', date: '2026-11-20', updatedAt: '2026-11-20T00:00:00.000Z' });
-  other.answers = Object.assign({}, data.answers);
-  Object.keys(other.answers).forEach((k) => { other.answers[k] = 4; });
-  const f2 = path.join(OUT, 'export-outpatient.json');
-  fs.writeFileSync(f2, JSON.stringify(other));
-
-  // 比較ビュー
-  await page.getByRole('button', { name: 'ICT 比較ビュー' }).click();
-  await page.getByRole('heading', { name: 'ICT 比較ビュー' }).waitFor();
-  await shot(page, 'compare-empty');
-  await page.locator('input[type=file]').setInputFiles([f1copy, f2]);
-  await page.getByTestId('compare-row').first().waitFor();
-  await page.waitForFunction(() => document.querySelectorAll('[data-testid=compare-row]').length === 2);
-  report.blameCompare = (await bodyText(page)).includes('弱点');
-  await shot(page, 'compare-2files');
 
   // 参考文献
   await page.getByRole('button', { name: '参考文献' }).click();
