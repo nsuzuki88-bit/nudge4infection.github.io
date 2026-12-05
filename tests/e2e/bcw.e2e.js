@@ -734,6 +734,20 @@ test('library import does not set unsaved-export dirty flag', async (page) => {
   assert.strictEqual(await page.getByText('未保存の変更があります。ファイルに保存してください').count(), 0);
 });
 
+test('print font-size 9px applies to compare table only, not step 5 plan table', async (page) => {
+  await openApp(page);
+  await rateToPlan(page);
+  await page.emulateMedia({ media: 'print' });
+  const planFs = await page.locator('[data-testid="printable-area"] table').first().evaluate((e) => getComputedStyle(e).fontSize);
+  assert.notStrictEqual(planFs, '9px');
+  await page.emulateMedia({ media: 'screen' });
+  await page.getByRole('button', { name: 'ICT 比較ビュー' }).click();
+  await page.locator('input[type=file]').setInputFiles(jf('1.json', mkAssess({ id: '1', dept: 'ICU' })));
+  await page.getByTestId('compare-row').first().waitFor();
+  await page.emulateMedia({ media: 'print' });
+  assert.strictEqual(await page.getByTestId('compare-table').evaluate((e) => getComputedStyle(e).fontSize), '9px');
+});
+
 (async () => {
   const browser = await chromium.launch();
   let failed = 0;

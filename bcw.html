@@ -30,8 +30,8 @@
             }
             .no-print { display: none !important; }
             .print-only { display: block !important; }
-            #printable-area .overflow-x-auto { overflow: visible !important; }
-            #printable-area table { font-size: 9px; }
+            #printable-area.compare-print .overflow-x-auto { overflow: visible !important; }
+            #printable-area.compare-print table { font-size: 9px; }
         }
         .print-only { display: none; }
     </style>
@@ -786,7 +786,7 @@
                                 <button onClick={clear} disabled={!rows.length && !errors.length} className={btn}>クリア</button>
                             </div>
                         </div>
-                        <div id="printable-area" data-testid="compare-print">
+                        <div id="printable-area" className="compare-print" data-testid="compare-print">
                             <h3 className="text-lg font-bold text-slate-800 mb-1">部署×項目の比較（{shown.length}件）</h3>
                             <p className="text-xs text-slate-500 mb-3">色：<span className="text-rose-700">赤＝重点課題（50未満）</span> / <span className="text-amber-700">黄＝要注意（50〜74）</span> / <span className="text-teal-700">緑＝強み（75以上）</span> / 灰＝判定不能。点数は0〜100。</p>
                             {shown.length === 0 ? (
