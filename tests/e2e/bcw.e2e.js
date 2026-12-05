@@ -117,6 +117,121 @@ test('delete and import round trip', async (page) => {
   await page.getByText('このアプリのファイルではありません').waitFor();
 });
 
+async function gotoStep(page, n) {
+  await page.getByRole('navigation', { name: 'ステップ' }).getByRole('button').nth(n - 1).click();
+}
+async function answerAll(page, label) {
+  const groups = page.locator('[data-testid^="q-"]');
+  const c = await groups.count();
+  for (let i = 0; i < c; i++) await groups.nth(i).getByRole('button', { name: label }).click();
+}
+
+test('questions show target behaviour substituted', async (page) => {
+  await openApp(page);
+  await createHandHygiene(page);
+  await gotoStep(page, 2);
+  const body = await page.getByTestId('step-panel-2').innerText();
+  assert.ok(!body.includes('{行動}'));
+  assert.ok(body.includes('スタッフはアルコール手指消毒を正しい手技で行える'));
+  assert.strictEqual(await page.locator('[data-testid^="q-"]').count(), 12);
+  // fallback to theme name when 何を is empty
+  await gotoStep(page, 1);
+  await page.getByLabel('何を').fill('');
+  await gotoStep(page, 2);
+  const body2 = await page.getByTestId('step-panel-2').innerText();
+  assert.ok(!body2.includes('{行動}'));
+  assert.ok(body2.includes('スタッフは' + HH + 'を正しい手技で行える'));
+});
+
+test('disclaimer shown on diagnosis step', async (page) => {
+  await openApp(page);
+  await createHandHygiene(page);
+  await gotoStep(page, 2);
+  assert.ok(await page.getByText('この質問は文献を参考に作成した振り返り用であり、検証済みの尺度ではありません').first().isVisible());
+});
+
+test('answering all 5 -> all components 強み; radar has 6 axes', async (page) => {
+  const { errors } = await openApp(page);
+  await createHandHygiene(page);
+  await gotoStep(page, 2);
+  await answerAll(page, 'とてもそう思う');
+  await page.getByLabel('現場の声・気づき（任意）').first().fill('手荒れの訴えあり');
+  await page.getByRole('button', { name: '次へ' }).click();
+  const panel = page.getByTestId('step-panel-3');
+  await panel.waitFor();
+  assert.strictEqual(await page.locator('[data-testid^="class-"]').filter({ hasText: '強み' }).count(), 6);
+  assert.strictEqual(await page.getByTestId('radar-axis').count(), 6);
+  assert.strictEqual(await page.getByTestId('radar-ring').count(), 5);
+  assert.ok(await panel.getByText('現場の声：手荒れの訴えあり').isVisible());
+  assert.deepStrictEqual(errors, []);
+});
+
+test('mixed answers classify focus/watch and unanswered counts as 判定不能', async (page) => {
+  await openApp(page);
+  await createHandHygiene(page);
+  await gotoStep(page, 2);
+  const g = (id) => page.getByTestId('q-' + id);
+  await g('cap_phys_1').getByRole('button', { name: '全くそう思わない' }).click();
+  await g('cap_phys_2').getByRole('button', { name: '全くそう思わない' }).click();
+  await g('cap_psy_1').getByRole('button', { name: 'どちらともいえない' }).click();
+  await g('cap_psy_2').getByRole('button', { name: 'どちらともいえない' }).click();
+  await g('opp_phys_1').getByRole('button', { name: 'わからない' }).click();
+  await gotoStep(page, 3);
+  assert.strictEqual(await page.getByTestId('class-cap_phys').innerText(), '重点課題');
+  assert.strictEqual(await page.getByTestId('class-cap_psy').innerText(), '要注意');
+  assert.strictEqual(await page.getByTestId('class-opp_phys').innerText(), '判定不能');
+  assert.strictEqual(await page.getByTestId('class-mot_auto').innerText(), '判定不能');
+});
+
+test('all わからない -> 判定不能 and next step shows 判定に必要な回答が不足しています', async (page) => {
+  await openApp(page);
+  await createHandHygiene(page);
+  await gotoStep(page, 2);
+  await answerAll(page, 'わからない');
+  await page.getByRole('button', { name: '次へ' }).click();
+  assert.strictEqual(await page.locator('[data-testid^="class-"]').filter({ hasText: '判定不能' }).count(), 6);
+  assert.strictEqual(await page.getByTestId('radar').getByText('判定不能').count(), 6);
+  await page.getByRole('button', { name: '次へ' }).click();
+  assert.ok(await page.getByText('判定に必要な回答が不足しています').isVisible());
+});
+
+test('no "弱点" text anywhere', async (page) => {
+  await openApp(page);
+  await createHandHygiene(page);
+  for (let s = 1; s <= 5; s++) {
+    await gotoStep(page, s);
+    assert.ok(!(await page.locator('body').innerText()).includes('弱点'), 'step ' + s);
+  }
+  await gotoStep(page, 2);
+  await answerAll(page, 'あまりそう思わない');
+  await gotoStep(page, 3);
+  assert.ok(!(await page.locator('body').innerText()).includes('弱点'));
+});
+
+test('answers persist across step navigation', async (page) => {
+  await openApp(page);
+  await createHandHygiene(page);
+  await gotoStep(page, 2);
+  await page.getByTestId('q-cap_phys_1').getByRole('button', { name: 'ややそう思う' }).click();
+  await gotoStep(page, 3);
+  await gotoStep(page, 2);
+  assert.strictEqual(await page.getByTestId('q-cap_phys_1').getByRole('button', { name: 'ややそう思う' }).getAttribute('aria-pressed'), 'true');
+});
+
+test('theme free-text mode persists across navigation and does not flip to preset', async (page) => {
+  await openApp(page);
+  await page.getByRole('button', { name: '新規作成' }).click();
+  await page.getByLabel('対象項目').selectOption({ label: '自由入力' });
+  await gotoStep(page, 2);
+  await gotoStep(page, 1);
+  assert.ok(await page.getByLabel('項目名（自由入力）').isVisible());
+  await page.getByLabel('項目名（自由入力）').fill(HH);
+  await gotoStep(page, 2);
+  await gotoStep(page, 1);
+  assert.ok(await page.getByLabel('項目名（自由入力）').isVisible());
+  assert.strictEqual(await page.getByLabel('項目名（自由入力）').inputValue(), HH);
+});
+
 (async () => {
   const browser = await chromium.launch();
   let failed = 0;

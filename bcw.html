@@ -39,7 +39,7 @@
     <script src="bcw-logic.js"></script>
     <script type="text/babel">
         const { useState, useEffect, useRef } = React;
-        const { THEMES, DEPT_PRESETS, DISCLAIMER } = window.BCW_DATA;
+        const { THEMES, DEPT_PRESETS, DISCLAIMER, QUESTIONS, COMPONENTS } = window.BCW_DATA;
         const BCW = window.BCW;
 
         const STORAGE_KEY = 'n4i_bcw_library_v1';
@@ -151,14 +151,14 @@
         const FREE = '__free__';
         const SetupStep = ({ a, update }) => {
             const matched = THEMES.find(t => t.name === a.theme);
-            const [sel, setSel] = useState(matched ? matched.id : (a.theme ? FREE : ''));
+            const mode = a.themeMode || (matched ? 'preset' : (a.theme ? 'free' : ''));
+            const sel = mode === 'free' ? FREE : (matched ? matched.id : '');
 
             const onSelect = (v) => {
-                setSel(v);
-                if (v === FREE) { update({ theme: '', target: { who: '', whenWhere: '', what: '' } }); return; }
-                if (v === '') { update({ theme: '' }); return; }
+                if (v === FREE) { update({ themeMode: 'free', theme: '', target: { who: '', whenWhere: '', what: '' } }); return; }
+                if (v === '') { update({ themeMode: 'preset', theme: '' }); return; }
                 const t = THEMES.find(x => x.id === v);
-                update({ theme: t.name, target: { who: t.target.who, whenWhere: t.target.whenWhere, what: t.target.what } });
+                update({ themeMode: 'preset', theme: t.name, target: { who: t.target.who, whenWhere: t.target.whenWhere, what: t.target.what } });
             };
             const setTarget = (k, v) => update({ target: { ...a.target, [k]: v } });
             const t = a.target;
@@ -239,6 +239,183 @@
             </div>
         );
 
+
+        /* ============ 共通：判定の表示 ============ */
+        const CLASS_LABEL = { focus: '重点課題', watch: '要注意', strength: '強み', unknown: '判定不能' };
+        const CLASS_STYLE = {
+            focus: { badge: 'bg-rose-100 text-rose-800', bar: '#e11d48' },
+            watch: { badge: 'bg-amber-100 text-amber-800', bar: '#d97706' },
+            strength: { badge: 'bg-teal-100 text-teal-800', bar: '#0f766e' },
+            unknown: { badge: 'bg-slate-100 text-slate-600', bar: '#94a3b8' }
+        };
+        const behaviourWord = (a) => (a.target && a.target.what) || a.theme || 'この行動';
+
+        /* ============ レーダー図（SVG） ============ */
+        const RadarChart = ({ scores }) => {
+            const cx = 180, cy = 170, R = 100, n = COMPONENTS.length;
+            const ang = (i) => -Math.PI / 2 + (2 * Math.PI * i) / n;
+            const pt = (i, v) => [cx + R * (v / 100) * Math.cos(ang(i)), cy + R * (v / 100) * Math.sin(ang(i))];
+            const num = (v) => typeof v === 'number' && isFinite(v);
+            const poly = COMPONENTS.map((c, i) => pt(i, num(scores[c.id]) ? scores[c.id] : 0).map(x => x.toFixed(1)).join(',')).join(' ');
+            const ringPts = (v) => COMPONENTS.map((c, i) => pt(i, v).map(x => x.toFixed(1)).join(',')).join(' ');
+            return (
+                <svg data-testid="radar" viewBox="0 0 360 340" className="w-full max-w-md mx-auto" role="img" aria-label="COM-B 6要素のレーダー図">
+                    {[25, 50, 75, 100].map(v => (
+                        <circle key={v} data-testid="radar-ring" cx={cx} cy={cy} r={R * v / 100} fill="none" stroke="#cbd5e1" strokeWidth="1" strokeDasharray={v === 50 ? '4 3' : undefined} />
+                    ))}
+                    <circle data-testid="radar-ring" cx={cx} cy={cy} r="1.5" fill="#94a3b8" />
+                    <polygon points={ringPts(100)} fill="none" stroke="#e2e8f0" strokeWidth="1" />
+                    {[0, 25, 50, 75, 100].map(v => (
+                        <text key={v} x={cx + 3} y={cy - R * v / 100 - 2} fontSize="8" fill="#94a3b8">{v}</text>
+                    ))}
+                    {COMPONENTS.map((c, i) => {
+                        const [x, y] = pt(i, 100);
+                        const [lx, ly] = pt(i, 128);
+                        const anchor = Math.abs(lx - cx) < 8 ? 'middle' : (lx > cx ? 'start' : 'end');
+                        const unknown = !num(scores[c.id]);
+                        return (
+                            <g key={c.id} data-testid="radar-axis">
+                                <line x1={cx} y1={cy} x2={x} y2={y} stroke="#cbd5e1" strokeWidth="1" />
+                                <text x={lx} y={ly} textAnchor={anchor} fontSize="12" fontWeight="600" fill="#334155">
+                                    {c.name}
+                                    <tspan x={lx} dy="14" fontSize="10" fontWeight="500" fill={unknown ? '#64748b' : '#0f766e'}>
+                                        {unknown ? '判定不能' : Math.round(scores[c.id]) + '点'}
+                                    </tspan>
+                                </text>
+                            </g>
+                        );
+                    })}
+                    <polygon points={poly} fill="#14b8a6" fillOpacity="0.25" stroke="#0f766e" strokeWidth="2" strokeLinejoin="round" />
+                    {COMPONENTS.map((c, i) => {
+                        if (!num(scores[c.id])) return null;
+                        const [x, y] = pt(i, scores[c.id]);
+                        return <circle key={c.id} cx={x} cy={y} r="3.5" fill="#0f766e" />;
+                    })}
+                </svg>
+            );
+        };
+
+        /* ============ Step2: COM-B 診断 ============ */
+        const ANSWER_OPTIONS = [
+            [1, '全くそう思わない'], [2, 'あまりそう思わない'], [3, 'どちらともいえない'], [4, 'ややそう思う'], [5, 'とてもそう思う']
+        ];
+        const DiagnosisStep = ({ a, update }) => {
+            const word = behaviourWord(a);
+            const setAnswer = (qid, v) => update({ answers: { ...a.answers, [qid]: v } });
+            const setNote = (cid, v) => update({ notes: { ...a.notes, [cid]: v } });
+            const answered = QUESTIONS.filter(q => a.answers[q.id] !== undefined).length;
+            return (
+                <div data-testid="step-panel-2" className="max-w-3xl mx-auto space-y-6">
+                    <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-100 space-y-3">
+                        <h2 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
+                            <span className="bg-teal-100 text-teal-700 w-8 h-8 rounded-full flex items-center justify-center text-sm">2</span>
+                            COM-B 診断
+                        </h2>
+                        <p className="text-sm text-slate-600">対象の行動：<span className="font-bold text-slate-800">{word}</span></p>
+                        <p className="text-sm text-slate-500">部署の今の状態に近いものを選んでください。判断できないときは「わからない」で構いません（回答済み {answered}/{QUESTIONS.length}）。</p>
+                        <p data-testid="disclaimer" className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{DISCLAIMER}</p>
+                    </div>
+                    {COMPONENTS.map(c => (
+                        <section key={c.id} data-testid={'comp-' + c.id} className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 space-y-4">
+                            <div>
+                                <h3 className="text-lg font-bold text-slate-800">{c.name}</h3>
+                                <p className="text-xs text-slate-500">{c.plain}</p>
+                            </div>
+                            {QUESTIONS.filter(q => q.comp === c.id).map(q => {
+                                const v = a.answers[q.id];
+                                return (
+                                    <div key={q.id} data-testid={'q-' + q.id} role="group" aria-label={q.text.replace(/\{行動\}/g, word)} className="space-y-2">
+                                        <p className="text-sm font-medium text-slate-800">{q.text.replace(/\{行動\}/g, word)}</p>
+                                        <div className="flex flex-wrap gap-2">
+                                            {ANSWER_OPTIONS.map(o => (
+                                                <button key={o[0]} type="button" aria-pressed={v === o[0]} onClick={() => setAnswer(q.id, o[0])}
+                                                    className={`px-3 py-2 rounded-lg border text-xs sm:text-sm transition-colors ${v === o[0] ? 'bg-teal-700 text-white border-teal-700 font-bold' : 'bg-white text-slate-700 border-slate-300 hover:bg-teal-50'}`}>
+                                                    <span className="font-bold mr-1">{o[0]}</span>{o[1]}
+                                                </button>
+                                            ))}
+                                            <button type="button" aria-pressed={v === null} onClick={() => setAnswer(q.id, null)}
+                                                className={`px-3 py-2 rounded-lg border text-xs sm:text-sm transition-colors ${v === null ? 'bg-slate-600 text-white border-slate-600 font-bold' : 'bg-white text-slate-500 border-slate-300 border-dashed hover:bg-slate-50'}`}>
+                                                わからない
+                                            </button>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                            <div>
+                                <label htmlFor={'note-' + c.id} className="block text-xs font-semibold text-slate-600 mb-1">現場の声・気づき（任意）</label>
+                                <textarea id={'note-' + c.id} rows="2" value={a.notes[c.id] || ''} onChange={e => setNote(c.id, e.target.value)}
+                                    placeholder="個人や患者さんが特定される情報は書かないでください" className={inputCls} />
+                            </div>
+                        </section>
+                    ))}
+                </div>
+            );
+        };
+
+        /* ============ Step3: 診断結果 ============ */
+        const ResultsStep = ({ a }) => {
+            const scores = BCW.componentScores(a.answers);
+            const anyScore = COMPONENTS.some(c => typeof scores[c.id] === 'number');
+            return (
+                <div data-testid="step-panel-3" className="max-w-3xl mx-auto space-y-6">
+                    <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-100 space-y-2">
+                        <h2 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
+                            <span className="bg-teal-100 text-teal-700 w-8 h-8 rounded-full flex items-center justify-center text-sm">3</span>
+                            診断結果
+                        </h2>
+                        <p className="text-sm text-slate-600">{a.dept || '（部署未入力）'} ／ {a.theme || '（項目未入力）'}</p>
+                        <p className="text-sm text-slate-500">部署の良し悪しを決めるものではなく、どこに伸びしろがあるかを見つけるための整理です。50点未満を「重点課題」、50〜74点を「要注意」、75点以上を「強み」と表示します。</p>
+                        <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{DISCLAIMER}</p>
+                    </div>
+                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                        <RadarChart scores={scores} />
+                        {!anyScore && (
+                            <p className="text-center text-sm text-slate-500 mt-2">回答がまだありません。ステップ2で回答すると表示されます。</p>
+                        )}
+                    </div>
+                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 space-y-4">
+                        {COMPONENTS.map(c => {
+                            const sc = scores[c.id];
+                            const cls = BCW.classify(sc);
+                            const st = CLASS_STYLE[cls];
+                            const has = typeof sc === 'number';
+                            return (
+                                <div key={c.id} data-testid={'result-' + c.id} className="space-y-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="font-bold text-slate-800 text-sm">{c.name}</span>
+                                        <span className="flex items-center gap-2">
+                                            <span className="text-xs text-slate-500">{has ? Math.round(sc) + '点' : '―'}</span>
+                                            <span data-testid={'class-' + c.id} className={`text-xs font-bold px-2 py-0.5 rounded-full ${st.badge}`}>{CLASS_LABEL[cls]}</span>
+                                        </span>
+                                    </div>
+                                    <div className="h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                                        <div style={{ width: (has ? Math.max(0, Math.min(100, sc)) : 0) + '%', backgroundColor: st.bar }} className="h-full rounded-full" />
+                                    </div>
+                                    {a.notes[c.id] && (
+                                        <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 whitespace-pre-wrap">現場の声：{a.notes[c.id]}</p>
+                                    )}
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            );
+        };
+
+        /* ============ Step4（Task 5 で本実装。ここでは回答不足の案内のみ） ============ */
+        const PriorityStep = ({ a }) => {
+            const scores = BCW.componentScores(a.answers);
+            const none = COMPONENTS.every(c => typeof scores[c.id] !== 'number');
+            return (
+                <div data-testid="step-panel-4" className="max-w-3xl mx-auto bg-white p-8 rounded-2xl shadow-sm border border-slate-100">
+                    <h2 className="text-2xl font-bold text-slate-800 mb-2">{STEP_LABELS[3]}</h2>
+                    {none
+                        ? <p role="alert" className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">判定に必要な回答が不足しています。ステップ2で回答してください。</p>
+                        : <p className="text-sm text-slate-500">この画面は準備中です。</p>}
+                </div>
+            );
+        };
+
         /* ============ App ============ */
         const App = () => {
             const [view, setView] = useState('library');
@@ -259,7 +436,7 @@
 
             const sorted = library.slice().sort((x, y) => String(y.updatedAt).localeCompare(String(x.updatedAt)));
 
-            const create = () => { setCurrent(BCW.newAssessment({})); setStep(1); setView('wizard'); setImportError(''); };
+            const create = () => { setCurrent(BCW.newAssessment({ answers: {}, themeMode: '' })); setStep(1); setView('wizard'); setImportError(''); };
             const open = (a) => { setCurrent(a); setStep(1); setView('wizard'); setImportError(''); };
             const toLibrary = () => { setView('library'); setCurrent(null); };
 
@@ -371,7 +548,11 @@
                             <LibraryView list={sorted} onCreate={create} onOpen={open} onDelete={remove} onImport={handleImport} importError={importError} />
                         ) : (
                             <React.Fragment>
-                                {step === 1 ? <SetupStep key={current.id} a={current} update={update} /> : <PlaceholderStep step={step} />}
+                                {step === 1 ? <SetupStep key={current.id} a={current} update={update} />
+                                    : step === 2 ? <DiagnosisStep key={current.id} a={current} update={update} />
+                                    : step === 3 ? <ResultsStep a={current} />
+                                    : step === 4 ? <PriorityStep a={current} />
+                                    : <PlaceholderStep step={step} />}
                                 <div className="max-w-3xl mx-auto flex justify-between mt-6 no-print">
                                     <button onClick={() => setStep(Math.max(1, step - 1))} disabled={step === 1}
                                         className="flex items-center gap-2 px-5 py-2.5 border border-slate-300 text-slate-700 rounded-xl hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
