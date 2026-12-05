@@ -508,6 +508,41 @@ test('print button calls window.print', async (page) => {
   assert.strictEqual(await page.evaluate(() => window.__printed), 1);
 });
 
+test('print media shows full long action text and blank empty fields; prefill does not mark dirty', async (page) => {
+  await openApp(page);
+  await rateToPlan(page);
+  assert.strictEqual(await page.getByText('未保存の変更があります。ファイルに保存してください').count(), 1); // from step 1-2 edits
+  // fresh assessment: prefill alone must not add a dirty flag beyond creation edits
+  const long = Array.from({ length: 12 }, (_, i) => '長い行' + i).join('\n');
+  await page.getByLabel('具体的な内容 1').fill(long);
+  await page.emulateMedia({ media: 'print' });
+  const el = page.getByTestId('print-action-0');
+  assert.ok(await el.isVisible());
+  const txt = await el.innerText();
+  assert.ok(txt.includes('長い行0') && txt.includes('長い行11'));
+  assert.ok(!(await page.getByLabel('具体的な内容 1').isVisible()));
+  assert.strictEqual((await page.getByTestId('print-metric-0').innerText()).trim(), '');
+  assert.ok(!(await page.getByText('例：直接観察による手指衛生遵守率、消毒剤使用量').first().isVisible()));
+  assert.strictEqual((await page.getByTestId('print-reassess').innerText()).trim(), '');
+});
+
+test('plan prefill alone does not set dirty flag or updatedAt', async (page) => {
+  await openApp(page);
+  await createHandHygiene(page);
+  await gotoStep(page, 2);
+  await answerAll(page, 'あまりそう思わない');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /ファイルに保存/ }).click()]);
+  assert.ok(dl);
+  const get = async () => JSON.parse(await page.evaluate(() => localStorage.getItem('n4i_bcw_library_v1')))[0];
+  const before = (await get()).updatedAt;
+  await gotoStep(page, 5);
+  await page.getByTestId('plan-row-0').waitFor();
+  assert.strictEqual(await page.getByText('未保存の変更があります。ファイルに保存してください').count(), 0);
+  const after = await get();
+  assert.strictEqual(after.updatedAt, before);
+  assert.strictEqual(after.plan.length, 2);
+});
+
 (async () => {
   const browser = await chromium.launch();
   let failed = 0;

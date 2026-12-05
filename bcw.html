@@ -29,7 +29,9 @@
                 background: white; padding: 0; margin: 0;
             }
             .no-print { display: none !important; }
+            .print-only { display: block !important; }
         }
+        .print-only { display: none; }
     </style>
 </head>
 <body>
@@ -537,7 +539,7 @@
             useEffect(() => {
                 if (plan.length === 0) {
                     const rows = list.filter(r => r.tier === 'top' && r.rated).map(r => ({ fn: r.fn, action: exampleText(r.fn), owner: '', due: '', metric: '' }));
-                    if (rows.length) update({ plan: rows });
+                    if (rows.length) update({ plan: rows }, { silent: true });
                 }
             }, []);
 
@@ -635,10 +637,10 @@
                                     {plan.map((r, i) => (
                                         <tr key={i} data-testid={'plan-row-' + i} className="align-top">
                                             <td className="border border-slate-300 p-1.5 font-semibold">{fnName(r.fn)}</td>
-                                            <td className="border border-slate-300 p-1"><textarea aria-label={'具体的な内容 ' + (i + 1)} rows="3" value={r.action} onChange={e => setRow(i, 'action', e.target.value)} className={cellCls} /></td>
-                                            <td className="border border-slate-300 p-1"><input aria-label={'担当者 ' + (i + 1)} value={r.owner} onChange={e => setRow(i, 'owner', e.target.value)} className={cellCls} /></td>
-                                            <td className="border border-slate-300 p-1"><input aria-label={'期限 ' + (i + 1)} type="date" value={r.due} onChange={e => setRow(i, 'due', e.target.value)} className={cellCls} /></td>
-                                            <td className="border border-slate-300 p-1"><textarea aria-label={'評価指標 ' + (i + 1)} rows="3" value={r.metric} placeholder={METRIC_PLACEHOLDER} onChange={e => setRow(i, 'metric', e.target.value)} className={cellCls} /></td>
+                                            <td className="border border-slate-300 p-1"><textarea aria-label={'具体的な内容 ' + (i + 1)} rows="3" value={r.action} onChange={e => setRow(i, 'action', e.target.value)} className={cellCls + ' no-print'} /><div data-testid={'print-action-' + i} className="print-only whitespace-pre-wrap">{r.action}</div></td>
+                                            <td className="border border-slate-300 p-1"><input aria-label={'担当者 ' + (i + 1)} value={r.owner} onChange={e => setRow(i, 'owner', e.target.value)} className={cellCls + ' no-print'} /><div className="print-only whitespace-pre-wrap">{r.owner}</div></td>
+                                            <td className="border border-slate-300 p-1"><input aria-label={'期限 ' + (i + 1)} type="date" value={r.due} onChange={e => setRow(i, 'due', e.target.value)} className={cellCls + ' no-print'} /><div className="print-only">{r.due}</div></td>
+                                            <td className="border border-slate-300 p-1"><textarea aria-label={'評価指標 ' + (i + 1)} rows="3" value={r.metric} placeholder={METRIC_PLACEHOLDER} onChange={e => setRow(i, 'metric', e.target.value)} className={cellCls + ' no-print'} /><div data-testid={'print-metric-' + i} className="print-only whitespace-pre-wrap">{r.metric}</div></td>
                                             <td className="border border-slate-300 p-1 no-print"><button type="button" aria-label={'行を削除 ' + (i + 1)} onClick={() => delRow(i)} className="text-rose-700 hover:bg-rose-50 rounded px-2 py-1 text-xs">削除</button></td>
                                         </tr>
                                     ))}
@@ -657,7 +659,8 @@
                         <section>
                             <label htmlFor="f-reassess" className="text-sm font-semibold text-slate-800">再評価予定日</label>
                             <div className="flex items-center gap-2 mt-1">
-                                <input id="f-reassess" type="date" value={a.reassessDate || ''} onChange={e => update({ reassessDate: e.target.value })} className="p-2 border border-slate-300 rounded-lg bg-white text-sm" />
+                                <input id="f-reassess" type="date" value={a.reassessDate || ''} onChange={e => update({ reassessDate: e.target.value })} className="p-2 border border-slate-300 rounded-lg bg-white text-sm no-print" />
+                                <span data-testid="print-reassess" className="print-only text-sm">{a.reassessDate || ''}</span>
                                 <span className="text-xs text-slate-500 no-print">目安：3か月後</span>
                             </div>
                         </section>
@@ -679,10 +682,10 @@
             const [importError, setImportError] = useState('');
             const libRef = useRef(library);
 
-            const commitLibrary = (next) => {
+            const commitLibrary = (next, silent) => {
                 libRef.current = next;
                 setLibrary(next);
-                setDirty(true);
+                if (!silent) setDirty(true);
                 setStorageOk(storageSave(next));
             };
 
@@ -692,12 +695,13 @@
             const open = (a) => { setCurrent(a); setStep(1); setView('wizard'); setImportError(''); };
             const toLibrary = () => { setView('library'); setCurrent(null); };
 
-            const update = (patch) => {
-                const next = { ...current, ...patch, updatedAt: new Date().toISOString() };
+            const update = (patch, opts) => {
+                const silent = !!(opts && opts.silent);
+                const next = silent ? { ...current, ...patch } : { ...current, ...patch, updatedAt: new Date().toISOString() };
                 setCurrent(next);
                 const lib = libRef.current;
                 const exists = lib.some(x => x.id === next.id);
-                commitLibrary(exists ? lib.map(x => x.id === next.id ? next : x) : lib.concat([next]));
+                commitLibrary(exists ? lib.map(x => x.id === next.id ? next : x) : lib.concat([next]), silent);
             };
 
             const remove = (id) => {
